@@ -3,7 +3,9 @@ name = "momodesk"
 version = "0.1.0"
 description = "默默桌宠 Mac 助手"
 requires-python = ">=3.11,<3.12"
-dependencies = []
+dependencies = [
+    "pyserial==3.5",
+]
 
 [project.scripts]
 momodesk = "momodesk.cli:main"

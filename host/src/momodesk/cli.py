@@ -40,7 +40,28 @@ def main(argv=None) -> int:
     demo.add_argument("--transport", choices=("memory", "pty"), default="memory")
     demo.add_argument("--pet", choices=PETS, default="cat", help="初始形象")
     demo.add_argument("--replay", metavar="FILE", help="合成事件 JSONL 文件，- 代表标准输入")
+    commands.add_parser("ports", help="仅列出微雪串口候选，不打开设备")
+    usb = commands.add_parser("show", help="向明确选定的 MomoDesk 板发送合成演示")
+    usb.add_argument("--port", required=True)
+    usb.add_argument("--pet", choices=PETS, default="cat")
+    usb.add_argument("--page", choices=("codex", "performance", "unread", "cycle"),
+                     default="cycle")
+    usb.add_argument("--seconds", type=int, default=76)
+    usb.add_argument("--brightness", type=int, default=60)
     args = parser.parse_args(argv)
+    if args.command in ("ports", "show"):
+        from .usb import candidates, show
+        if args.command == "ports":
+            for path in candidates():
+                print(path, "USB 1a86:55d3")
+            return 0
+        if not 10 <= args.brightness <= 100 or args.seconds < 1:
+            parser.error("亮度应为 10–100，秒数应为正整数")
+        try:
+            return show(args)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
     if args.command == "doctor":
         print(f"MomoDesk {version('momodesk')} · Python {platform.python_version()}")
         print("USB 串口未连接（未探测） · 真实事件尚未验证（桌面端 / CLI）")
