@@ -2,7 +2,48 @@
 
 MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、Mac 性能和应用未读。
 
-**当前可用（M0 / M1）**　Mac 前台命令行可生成和回放模拟事件，经过多任务归并、v1 编码和虚拟串口，在终端显示虚拟设备独立解码后的结果。演示不连接 USB，不安装后台服务，不读取 Codex 会话。真实事件、性能和未读采集、固件及真机显示尚未接入。
+**当前可用（M2）**　Mac 助手能通过 USB 向已烧录 MomoDesk 的微雪 B 款发送合成快照。两款形象、中文、灯光、亮度、状态和附页均由设备本地绘制。真实 Codex 事件、性能与未读采集尚未接入。命令均在前台运行，不安装后台服务。
+
+## 已烧录设备的演示
+
+在根目录同步依赖并列出候选。只选择确认属于这块板的路径，列表命令不会打开串口。
+
+```bash
+uv sync --project host --locked
+uv run --project host momodesk ports
+```
+
+将下方占位值替换成上一步确认的完整路径。仅支持 1a86:55d3 且有序列号的串口。端口被占用时请退出其他串口程序。
+
+```bash
+PORT="/dev/cu.usbmodem替换为实际编号"
+uv run --project host momodesk show --port "$PORT" --pet cat --brightness 60 --seconds 76
+```
+
+按真实时间演示。每 36 秒切换形象，其中 24 秒演示状态，12 秒刻意停发以观察超时。可选 `--pet neon`，`--page codex|performance|unread|cycle`，亮度 10–100。等待与失败会优先显示 Codex 页。按 Ctrl+C 可退出。停止发送后约 10 秒出现「连接中断」属于预期。拔插只会重连原路径和原 USB 身份，换了路径需重新选择。
+
+### 真机诊断与本地编译
+
+```bash
+uv run --project host python tools/check_board.py --port "$PORT"
+uv run --project host python tools/check_board.py --port "$PORT" --replug
+```
+
+第一条用 80 秒核对板端回传、三个页面、两种形象的八种状态、亮度和提醒。第二条测试串口独占和拔插，看到等待提示后再拔插同一个接口。两条分别执行。程序只解析已定义的状态统计，颜色、方向和灯光可见性需人工观察。
+
+编译使用 macOS arm64、Arduino CLI 1.3.1。将官方可执行文件放在 `.runtime/tools/arduino-cli`，依次执行以下命令。工具链和库均安装到项目隔离目录。资源已随仓库提供，不依赖原型或网络字体。
+
+```bash
+bash tools/firmware.sh install
+bash tools/firmware.sh test
+bash tools/firmware.sh build
+```
+
+编译只生成 `.runtime/build/` 产物，不写设备。首次烧录前确认板型、授权和备份。16 MiB ESP32-S3 可使用下列只读备份工具，会复位设备。每次指定不同的备份名称，文件留在忽略的 `captures/`，可能含私人数据，勿上传。
+
+```bash
+uv run --no-project --python 3.11.14 --with esptool==5.1.0 python tools/backup.py --port "$PORT" --name factory1
+```
 
 ## 无板快速开始
 
