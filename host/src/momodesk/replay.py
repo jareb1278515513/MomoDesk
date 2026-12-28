@@ -3,13 +3,9 @@
 import json
 from collections.abc import Iterable, Iterator
 
-from .state import Event
+from .state import TURN_EVENTS, Event
 
 CONTROL = {"tick", "lost", "idle", "switch", "disconnect", "reconnect"}
-TURN = {
-    "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop",
-    "completed", "failed", "stopped", "interrupted",
-}
 
 
 def scenario() -> Iterator[dict]:
@@ -44,7 +40,7 @@ def _parse(row: dict, previous: int) -> tuple[int, Event]:
     ms, kind = row["ms"], row["event"]
     if type(ms) is not int or not previous <= ms <= 2**31 - 1:
         raise ValueError
-    if kind not in TURN and kind not in CONTROL:
+    if kind not in TURN_EVENTS and kind not in CONTROL:
         raise ValueError
     seq = row.get("seq")
     if seq is not None and (type(seq) is not int or seq < 0):
@@ -54,7 +50,7 @@ def _parse(row: dict, previous: int) -> tuple[int, Event]:
     for key in ("session", "turn", "request", "event_id"):
         if key in row and (not isinstance(row[key], str) or not 1 <= len(row[key]) <= 256):
             raise ValueError
-    if kind in TURN and "turn" not in row:
+    if kind in TURN_EVENTS and "turn" not in row:
         raise ValueError
     if kind in ("wait", "resolve") and "request" not in row:
         raise ValueError

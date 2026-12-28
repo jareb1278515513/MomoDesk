@@ -76,3 +76,33 @@ def test_weak_stop_continuation_and_unknown_interrupt():
     assert tasks.notices == 0
     with pytest.raises(ValueError):
         tasks.update(1)
+
+
+def test_conflicting_terminal_cancels_notice_and_stays_frozen():
+    tasks = Tasks(known_idle=True)
+    tasks.update(0, Event("start", "a"))
+    result = tasks.update(1100, Event("completed", "a", seq=10))
+    assert tasks.update(1200, Event("failed", "a", seq=9)) == result
+    unknown = Task("unknown", "T1", 0, 0, 1)
+    assert tasks.update(2100, Event("failed", "a", seq=11)) == unknown
+    assert tasks.update(3100, Event("start", "a")) == unknown
+    assert tasks.notices == 1
+
+
+def test_nonterminal_evidence_advances_order_without_creating_tasks():
+    send = Tasks(known_idle=True).update
+    assert send(0, Event("permission", "a", "r")) == Task("idle")
+    assert send(0, Event("switch", "b")) == Task("idle")
+    send(1, Event("start", "a", seq=1))
+    send(2, Event("tool_error", "a", seq=3))
+    assert send(3, Event("failed", "a", seq=2)) == Task("running", "T1", 1, 0, 0)
+
+
+def test_oldest_unseen_failure_first():
+    send = Tasks(known_idle=True).update
+    send(0, Event("start", "a"))
+    send(1, Event("start", "b"))
+    send(2, Event("failed", "b"))
+    assert send(3, Event("failed", "a")).id == "T2"
+    assert send(4, Event("seen", "b")).id == "T1"
+    assert send(5, Event("seen", "a")) == Task("idle")

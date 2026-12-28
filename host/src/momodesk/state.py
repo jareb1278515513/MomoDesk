@@ -3,6 +3,10 @@
 from dataclasses import dataclass, field
 
 HOLD_MS = {"completed": 8000, "stopped": 3000}
+TERMINAL = {"completed", "failed", "stopped", "interrupted"}
+TURN_EVENTS = TERMINAL | {
+    "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop",
+}
 
 
 @dataclass(frozen=True)
@@ -117,11 +121,11 @@ class Tasks:
                 if self.healthy and turn.state == "unknown":
                     turn.state, turn.end = "idle", now
             return None
-        if not event.turn or kind in ("tick", "permission", "tool_error"):
+        if not event.turn or kind not in TURN_EVENTS:
             return None
         key = (event.source, event.session, event.turn)
         if key not in self.turns:
-            if kind in ("resolve", "seen"):
+            if kind in ("resolve", "seen", "permission", "tool_error"):
                 return None
             self.turns[key] = _Turn(len(self.turns) + 1)
         turn = self.turns[key]
@@ -130,6 +134,9 @@ class Tasks:
         if kind == "seen" and turn.state == "failed":
             turn.seen = True
         if turn.end is not None:
+            # 不同的主轮次终态相互矛盾。保留原结束时间，不复活或追加提醒。
+            if turn.state in TERMINAL and kind in TERMINAL and kind != turn.state:
+                turn.state, turn.notice = "unknown", None
             return None
 
         match kind:
