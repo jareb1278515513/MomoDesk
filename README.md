@@ -1,12 +1,44 @@
 # MomoDesk · 默默桌宠
 
-MOMO 住在一块 1.3 英寸小屏上。它在 Codex 工作时敲键盘或显示动态光条，需要人工处理时切换为黄色提示。空闲时可以查看 Mac 负载和应用未读。
+MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、Mac 性能和应用未读。
 
-**起点**　本机工作区提供交互原型和开发规格。Mac 助手、真实事件接入、ESP32 固件与实机联调是接下来的开发任务。开发时随实现更新这一段以及已验证的安装、运行和排障命令。
+**当前可用（M0 / M1）**　Mac 前台命令行可生成和回放模拟事件，经过多任务归并、v1 编码和虚拟串口，在终端显示虚拟设备独立解码后的结果。演示不连接 USB，不安装后台服务，不读取 Codex 会话。真实事件、性能和未读采集、固件及真机显示尚未接入。
+
+## 无板快速开始
+
+在项目根目录运行。已验证 macOS arm64、uv 0.9.15 和 Python 3.11.14。首次同步需要可用的包源或本地缓存。环境创建在 `host/.venv`。
+
+```bash
+uv sync --project host --locked
+uv run --project host pytest -q host/tests
+uv run --project host momodesk doctor
+uv run --project host momodesk demo --transport memory --pet cat
+uv run --project host momodesk demo --transport memory --pet neon
+```
+
+`doctor` 无板时报告未连接、真实事件尚未验证，正常退出。演示用模拟时钟快速走完 25.1 秒。两次运行各接收 21 帧，完成和主动停止各提醒一次。每行给出观察时刻与最近接收的序号，序号不变表示没有新帧。重新连接后使用新会话。
+
+| 模拟时间 | 虚拟设备应显示的结果 |
+| --- | --- |
+| 300 / 500 / 600 ms | T2 等待 → T1 未查看失败 → T2 运行 |
+| 1500 / 1600 / 9500 ms | 完成 → 换肤仍为 N1，累计播放一次 → 空闲 |
+| 11200 / 12000 ms | 普通 Stop 显示 unknown，明确主动停止才显示 stopped |
+| 15000 / 25000 / 25100 ms | 来源未知 → 断线满 10 秒 offline → 重连同步最新空闲状态 |
+
+## 回放与排障
+
+```bash
+uv run --project host momodesk demo --transport pty --pet neon --replay host/tests/two_tasks.jsonl
+uv run --project host momodesk scenario | uv run --project host momodesk demo --replay -
+```
+
+第一条通过 macOS 临时伪终端回放双任务样例，9500 ms 结束。若环境限制创建伪终端，使用 `--transport memory`。第二条生成完整合成场景并通过标准输入回放。只用合成数据，避免传入真实日志。
+
+自定义 JSONL 每行含非递减整数 `ms` 和 `event`。轮次事件用 `turn`，等待和解除还需同一个 `request`。用 `{"ms":1600,"event":"switch"}` 切换本次演示形象，`tick` 推进到指定时刻。文件格式错误时按报告的行号检查，`expect` 只供测试断言。协议样例在 [protocol/snapshots.jsonl](protocol/snapshots.jsonl)，不可作为任务输入。
 
 ## 体验原型
 
-用浏览器打开 [MOMO.html](MOMO.html)。按 1 选橘猫，按 2 选电子表情，点「同屏对比」同步查看。原型内的任务、负载和通知均为示例，原型按钮不操控设备。实际硬件只显示一个形象。
+本机完整工作区可用浏览器打开 [MOMO.html](MOMO.html)。按 1 选橘猫，按 2 选电子表情，点「同屏对比」同步查看。原型内的任务、负载和通知均为示例，原型按钮不操控设备。命令行回放与原型各自独立。
 
 ## 开发入口
 
@@ -22,4 +54,4 @@ MOMO 住在一块 1.3 英寸小屏上。它在 Codex 工作时敲键盘或显示
 | 如何接入 Git、分阶段交付和验收 | [06 · 开发计划与验收](doc/06-delivery.md) |
 | 给 Codex 发什么 | [07 · 开发提示词](doc/07-prompts.md) |
 
-第一次开发先读 [工作约定](AGENTS.md)。推荐第一轮完成 M0 和 M1，让同一条模拟事件从 Mac 状态机到达虚拟设备，再接入真实设备。无开发板也可以验收这一轮。
+本机开发先读 [工作约定](AGENTS.md)。仅使用 Git 中的文件即可运行上面的无板演示和测试。
