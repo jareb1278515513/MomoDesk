@@ -1,0 +1,78 @@
+import pytest
+
+from momodesk.state import Event, Task, Tasks
+
+
+def test_priority_and_earliest_unresolved_request():
+    tasks = Tasks(known_idle=True)
+    send = tasks.update
+    assert send(0) == Task("idle")
+    send(0, Event("start", "a"))
+    send(0, Event("start", "b"))
+    assert send(0) == Task("running", "T1", 2, 0, 0)
+    send(100, Event("wait", "b", "1"))
+    send(200, Event("wait", "a", "2"))
+    send(300, Event("wait", "b", "3"))
+    assert send(1100) == Task("waiting", "T2", 2, 2, 1)
+    assert send(1200, Event("resolve", "b", "1")).id == "T1"
+    assert send(1300, Event("failed", "a")) == Task("waiting", "T2", 1, 1, 1)
+    assert send(2300, Event("resolve", "b", "3")) == Task("failed", "T1", 1, 0, 1)
+    assert send(2400, Event("seen", "a")) == Task("running", "T2", 1, 0, 2)
+    assert tasks.notices == 0
+
+
+def test_identity_order_and_silence():
+    send = Tasks().update
+    assert send(0) == Task("unknown")
+    send(0, Event("start", "a", seq=5))
+    for event in [
+        Event("failed", "a", child=True), Event("failed", "a", source="other"),
+        Event("completed", "a", seq=4), Event("permission", "a", "r"),
+        Event("resolve", "a", "r"), Event("tool_error", "a"),
+    ]:
+        assert send(100, event) == Task("running", "T1", 1, 0, 0)
+    send(200, Event("wait", "a", "r", event_id="e"))
+    send(300, Event("resolve", "a", "r"))
+    send(400, Event("wait", "a", "r", event_id="e"))
+    assert send(900000) == Task("running", "T1", 1, 0, 900)
+    assert send(900000, Event("start", "a", session="b")).active == 2
+    assert send(900001, Event("lost")) == Task("unknown", "T1", 0, 0, 900)
+    assert send(900002, Event("idle")) == Task("idle")
+
+
+@pytest.mark.parametrize(("state", "duration"), [("completed", 8000), ("stopped", 3000)])
+def test_frozen_terminal_and_exact_expiry(state, duration):
+    tasks = Tasks(known_idle=True)
+    tasks.update(0, Event("start", "a"))
+    result = Task(state, "T1", 0, 0, 1, "N1")
+    assert tasks.update(1500, Event(state, "a")) == result
+    for kind in (state, "start", "wait", "tool_error", "Stop"):
+        assert tasks.update(1501, Event(kind, "a", "r")) == result
+    assert tasks.update(1499 + duration) == result
+    assert tasks.update(1500 + duration) == Task("idle")
+    assert tasks.notices == 1
+
+
+def test_simultaneous_results_and_hidden_notice():
+    tasks = Tasks(known_idle=True)
+    for name in "ab":
+        tasks.update(0, Event("start", name))
+    assert tasks.update(10, Event("completed", "a")).state == "running"
+    assert tasks.update(10, Event("completed", "b")) == Task("completed", "T1", 0, 0, 0)
+    assert tasks.notices == 0
+    assert tasks.update(20, Event("stopped", "c")).notice == "N1"
+    tasks.update(21, Event("start", "d"))
+    assert tasks.update(22, Event("failed", "d")).state == "failed"
+    assert tasks.update(23, Event("seen", "d")).notice is None
+    assert tasks.update(3020).id == "T1"
+
+
+def test_weak_stop_continuation_and_unknown_interrupt():
+    tasks = Tasks(known_idle=True)
+    tasks.update(0, Event("start", "a"))
+    assert tasks.update(100, Event("Stop", "a")).state == "unknown"
+    assert tasks.update(1100, Event("start", "a")).elapsed_s == 1
+    assert tasks.update(1200, Event("interrupted", "a")).state == "unknown"
+    assert tasks.notices == 0
+    with pytest.raises(ValueError):
+        tasks.update(1)

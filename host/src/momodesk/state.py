@@ -1,0 +1,157 @@
+"""主轮次归并。时间由调用方注入，单位为单调毫秒。"""
+
+from dataclasses import dataclass, field
+
+HOLD_MS = {"completed": 8000, "stopped": 3000}
+
+
+@dataclass(frozen=True)
+class Event:
+    kind: str
+    turn: str = field(default="", repr=False)
+    request: str = field(default="", repr=False)
+    session: str = field(default="default", repr=False)
+    source: str = field(default="demo", repr=False)
+    event_id: str = field(default="", repr=False)
+    seq: int | None = None
+    child: bool = False
+
+
+@dataclass(frozen=True)
+class Task:
+    state: str
+    id: str | None = None
+    active: int = 0
+    waiting: int = 0
+    elapsed_s: int | None = None
+    notice: str | None = None
+
+
+@dataclass
+class _Turn:
+    number: int
+    start: int | None = None
+    end: int | None = None
+    state: str = "unknown"
+    pending: dict[str, int] = field(default_factory=dict)
+    events: set[str] = field(default_factory=set)
+    seq: int = -1
+    seen: bool = False
+    notice: str | None = None
+
+    def accept(self, event: Event) -> bool:
+        if event.event_id and event.event_id in self.events:
+            return False
+        if event.seq is not None:
+            if event.seq <= self.seq:
+                return False
+            self.seq = event.seq
+        if event.event_id:
+            self.events.add(event.event_id)
+        return True
+
+    def rank(self, now: int) -> tuple[int, int, int] | None:
+        match self.state:
+            case "waiting":
+                return 0, min(self.pending.values()), self.number
+            case "failed" if not self.seen:
+                return 1, self.end, self.number
+            case "running":
+                return 2, self.start if self.start is not None else now, self.number
+            case "completed" | "stopped" if now - self.end < HOLD_MS[self.state]:
+                return 3, -self.end, self.number
+            case "unknown":
+                return 4, 0, self.number
+        return None
+
+
+class Tasks:
+    """每个实例只接受一个选定来源，避免无法关联的来源重复计数。"""
+
+    def __init__(self, source: str = "demo", *, known_idle: bool = False):
+        self.source = source
+        self.healthy = known_idle
+        self.turns: dict[tuple[str, str, str], _Turn] = {}
+        self.now = 0
+        self.notices = 0
+        self.front: _Turn | None = None
+
+    def update(self, now: int, event: Event = Event("tick")) -> Task:
+        if now < self.now:
+            raise ValueError("单调时间不能倒退")
+        self.now = now
+        ended = None
+        if event.source == self.source and not event.child:
+            ended = self._apply(now, event)
+
+        active = waiting = 0
+        best = None
+        front = None
+        for turn in self.turns.values():
+            active += turn.state in ("running", "waiting")
+            waiting += turn.state == "waiting"
+            rank = turn.rank(now)
+            if rank is not None and (best is None or rank < best):
+                best, front = rank, turn
+
+        if self.front is not None and self.front is not front:
+            self.front.notice = None
+        self.front = front
+        if front is None:
+            return Task("idle" if self.healthy else "unknown")
+        if front is ended and front.state in HOLD_MS:
+            self.notices += 1
+            front.notice = f"N{self.notices}"
+        last = front.end if front.end is not None else now
+        elapsed = None if front.start is None else (last - front.start) // 1000
+        return Task(front.state, f"T{front.number}", active, waiting, elapsed, front.notice)
+
+    def _apply(self, now: int, event: Event) -> _Turn | None:
+        kind = event.kind
+        if kind in ("lost", "idle"):
+            self.healthy = kind == "idle"
+            for turn in self.turns.values():
+                if turn.end is None:
+                    turn.pending.clear()
+                    turn.state = "unknown"
+                if self.healthy and turn.state == "unknown":
+                    turn.state, turn.end = "idle", now
+            return None
+        if not event.turn or kind in ("tick", "permission", "tool_error"):
+            return None
+        key = (event.source, event.session, event.turn)
+        if key not in self.turns:
+            if kind in ("resolve", "seen"):
+                return None
+            self.turns[key] = _Turn(len(self.turns) + 1)
+        turn = self.turns[key]
+        if not turn.accept(event):
+            return None
+        if kind == "seen" and turn.state == "failed":
+            turn.seen = True
+        if turn.end is not None:
+            return None
+
+        match kind:
+            case "start":
+                if turn.start is None:
+                    turn.start = now
+                if not turn.pending:
+                    turn.state = "running"
+            case "wait" if event.request:
+                turn.pending.setdefault(event.request, now)
+                turn.state = "waiting"
+            case "resolve" if event.request in turn.pending:
+                del turn.pending[event.request]
+                if not turn.pending:
+                    turn.state = "running"
+            case "Stop" | "stop":
+                # Stop 可能继续执行，后续确证仍可更新本轮。
+                if not turn.pending:
+                    turn.state = "unknown"
+            case "completed" | "failed" | "stopped" | "interrupted":
+                turn.pending.clear()
+                turn.state = "unknown" if kind == "interrupted" else kind
+                turn.end = now
+                return turn
+        return None
