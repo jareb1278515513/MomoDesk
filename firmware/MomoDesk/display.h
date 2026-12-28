@@ -1,0 +1,144 @@
+#pragma once
+#include "receiver.h"
+#include "sprites.h"
+#include "glyphs.h"
+#include <stdio.h>
+
+namespace momo {
+inline uint16_t rgb(uint32_t c) {
+  return ((c>>8)&0xf800)|((c>>5)&0x7e0)|((c>>3)&31);
+}
+static const uint32_t colors[]={0x54f6a2,0x54f6a2,0xffcf52,0xff686d,0x8cb6ff,
+                                0xb5b8cd,0xffa45a,0xb5b8cd,0xb5b8cd};
+static const char* titles[]={"正在工作","本轮完成","等待确认","意外中断","休息一下",
+                              "连接中断","已停止","状态未知","等待连接"};
+
+struct Display {
+  uint16_t pixels[240*240];
+  bool missing=false;
+
+  void rect(int x,int y,int w,int h,uint16_t color) {
+    for (int j=y;j<y+h && j<240;j++)
+      for (int i=x;i<x+w && i<240;i++)
+        if (i>=0 && j>=0) pixels[j*240+i]=color;
+  }
+  uint16_t blend(uint16_t a,uint16_t b,int weight) {
+    int k=15-weight;
+    return (((a>>11)*k+(b>>11)*weight)/15<<11) |
+           ((((a>>5)&63)*k+((b>>5)&63)*weight)/15<<5) |
+           (((a&31)*k+(b&31)*weight)/15);
+  }
+  // 固定文案以及经过字段验证的 ASCII，无外部任意文本。
+  const Glyph* next(const char*& p,int size) {
+    uint16_t code=uint8_t(*p++);
+    if (code>=224) {
+      code=(code&15)<<12;
+      code|=(*p++&63)<<6;
+      code|=*p++&63;
+    }
+    for (auto& g:glyphs) if (g.code==code && g.size==size) return &g;
+    missing=true;
+    return nullptr;
+  }
+  void label(const char* text,int x,int cy,int size,uint16_t color,int align=0) {
+    int width=0;
+    const char* p=text;
+    while (*p) {
+      const Glyph* g=next(p,size);
+      if (g) width+=g->width;
+    }
+    x-=width*align/2;
+    int y=cy-(size+4)/2;
+    for (p=text;*p;) {
+      const Glyph* g=next(p,size);
+      if (!g) continue;
+      int n=0;
+      for (int j=0;j<size+4;j++) for(int i=0;i<g->width;i++,n++) {
+        int alpha=(coverage[g->offset+n/2]>>(n%2?0:4))&15;
+        if (alpha && x+i>=0 && x+i<240 && y+j>=0 && y+j<240) {
+          auto& pixel=pixels[(y+j)*240+x+i];
+          pixel=blend(pixel,color,alpha);
+        }
+      }
+      x+=g->width;
+    }
+  }
+  void pet(const Frame& f,uint32_t ms,bool small=false) {
+    int state=f.state==Connecting?Unknown:f.state;
+    int frame=firstFrame[(f.neon?8:0)+state]+(state<6?(ms%5000)*12/1000:0);
+    int pos=0;
+    for (uint32_t i=offsets[frame];i<offsets[frame+1];i+=2) {
+      int end=pos+runs[i], color=runs[i+1];
+      if (!color) { pos=end; continue; }
+      for (;pos<end;pos++) {
+        int x=pos%80,y=pos/80;
+        if (!small) rect(x*3,y*3,3,3,palette[color]);
+        else if (x>=10 && x<70 && y>=15 && y<55)
+          rect(11+(x-10)*3/4,202+(y-15)*3/4,1,1,palette[color]);
+      }
+    }
+  }
+  void draw(const Frame& f,uint32_t ms,uint32_t age) {
+    auto edge=rgb(f.neon?0x060611:0x10101f), mid=rgb(f.neon?0x0c101b:0x1d2038);
+    auto accent=rgb(colors[f.state]), white=rgb(0xf7f5ff), muted=rgb(0xd1d4ed);
+    for (int y=0;y<240;y++) rect(0,y,240,1,blend(edge,mid,y<134?y*15/134:(240-y)*15/106));
+    const char* pages[]={"Codex","Mac 性能","未读提醒"};
+    rect(12,16,7,8,accent);
+    label(pages[f.page],25,20,17,white);
+    if (f.demo) label("演示",135,20,14,accent,1);
+    label(f.clock,227,20,17,muted,2);
+    char line[48];
+    if (f.page==Codex) {
+      pet(f,ms);
+      label(titles[f.state],120,190,23,accent,1);
+      if (f.state==Waiting) strcpy(line,"请在 Mac 上处理");
+      else if (f.state==Failed) strcpy(line,"请检查任务");
+      else if (f.state==Idle) strcpy(line,"暂无进行中的任务");
+      else if (f.state==Offline || f.state==Connecting) strcpy(line,"正在等待 Mac");
+      else if (f.state==Unknown || f.elapsed<0) strcpy(line,"—");
+      else {
+        uint32_t s=f.elapsed+(f.state==Running?age/1000:0);
+        if (s>=360000) strcpy(line,"99h+");
+        else snprintf(line,sizeof(line),"%s  %02u:%02u:%02u",f.id,
+                      unsigned(s/3600),unsigned(s/60%60),unsigned(s%60));
+      }
+      label(line,120,219,14,muted,1);
+      if (f.active>1) {
+        snprintf(line,sizeof(line),"%u",unsigned(f.active));
+        label(line,100,20,14,accent,1);
+      }
+    } else {
+      const char* metrics[]={"CPU","内存","电量"}, *apps[]={"微信","邮件","信息"};
+      const uint32_t bars[]={0x69e6b3,0xafa2ff,0x7cc6ff};
+      bool perf=f.page==Performance;
+      for (int i=0;i<3;i++) {
+        int y=55+50*i;
+        int v=perf?f.metrics[i]:f.apps[i];
+        auto color=rgb(bars[i]);
+        label(perf?metrics[i]:apps[i],15,y,17,white);
+        if (v<0) strcpy(line,"—");
+        else if (!perf && v>99) strcpy(line,"99+");
+        else snprintf(line,sizeof(line),"%d%s",v,perf?"%":"");
+        label(line,225,y,17,color,2);
+        rect(15,y+15,210,perf?8:1,rgb(0x353750));
+        if (perf && v>=0) rect(15,y+15,v*210/100,8,color);
+      }
+      rect(12,194,216,1,rgb(0x353750));
+      pet(f,ms,true);
+      label(titles[f.state],65,217,14,accent);
+    }
+  }
+  void pattern() {
+    rect(0,0,240,240,0);
+    rect(2,2,236,236,0xffff);
+    rect(4,4,232,232,0);
+    label("屏幕测试",120,46,23,0xffff,1);
+    const char* labels[]={"红","绿","蓝"};
+    for (int i=0;i<3;i++) {
+      rect(16+72*i,82,64,64,rgb(0xff0000>>(i*8)));
+      label(labels[i],48+72*i,169,17,0xffff,1);
+    }
+    label("Codex",120,208,17,0xffff,1);
+  }
+};
+} // namespace momo
