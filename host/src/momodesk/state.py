@@ -155,3 +155,9 @@ class Tasks:
                 turn.end = now
                 return turn
         return None
+
+    def next_expiry(self) -> int | None:
+        """前台结果的下一次切换时刻，避免心跳推迟结果消失。"""
+        if self.front and self.front.state in HOLD_MS:
+            return self.front.end + HOLD_MS[self.front.state]
+        return None
