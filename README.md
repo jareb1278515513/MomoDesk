@@ -2,7 +2,7 @@
 
 MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、Mac 性能和应用未读。
 
-**当前可用（M2）**　Mac 助手能通过 USB 向已烧录 MomoDesk 的微雪 B 款发送合成快照。两款形象、中文、灯光、亮度、状态和附页均由设备本地绘制。真实 Codex 事件、性能与未读采集尚未接入。命令均在前台运行，不安装后台服务。
+**当前可用（M2 已验证，M3 部分接入）**　Mac 助手可以通过 USB 向微雪 B 款发送演示或真实 Codex 状态。桌面端已观察到任务开始、并发和用户中断。单次 CLI 调用支持明确的成功与失败。两款形象、中文、动画与灯光由设备本地绘制。真实模式下性能与未读仍为空。所有命令均在前台运行。
 
 ## 已烧录设备的演示
 
@@ -22,7 +22,32 @@ uv run --project host momodesk show --port "$PORT" --pet cat --brightness 60 --s
 
 按真实时间演示。每 36 秒切换形象，其中 24 秒演示状态，12 秒刻意停发以观察超时。可选 `--pet neon`，`--page codex|performance|unread|cycle`，亮度 10–100。等待与失败会优先显示 Codex 页。按 Ctrl+C 可退出。停止发送后约 10 秒出现「连接中断」属于预期。拔插只会重连原路径和原 USB 身份，换了路径需重新选择。
 
-### 真机诊断与本地编译
+## 观察真实 Codex
+
+先按上文同步依赖、确认端口并退出演示。使用已信任的 [只读 Hooks](#只读-hooks-的安装与撤销) 时，先启动观察器，再在 Codex 发起新任务。
+
+```bash
+uv run --project host momodesk doctor --codex
+uv run --project host momodesk live --source hooks --port "$PORT" --pet cat
+```
+
+选择电子表情用 `--pet neon`。省略 `--port "$PORT"` 时只在终端显示匿名状态。可用 `--seconds 60` 限时运行，或按 Ctrl+C 退出。串口发送行表示主机已写入，设备实际接收可用下方真机诊断另测。
+
+| 来源 | 能确认什么 | 限制 |
+| --- | --- | --- |
+| `hooks` | 主轮次开始、并发、明确中断，已有轮次继续请求模型时可恢复运行 | 不能补收历史。普通 Stop 回到 unknown，PermissionRequest 不能单独确认等待。静默丢失终态时可能保留运行状态 |
+| `exec` | 从标准输入读取一次 [codex exec --json](https://learn.chatgpt.com/docs/non-interactive-mode) 的 turn.started、turn.completed 和 turn.failed | 仅覆盖这条管道，输入提前中断时显示 unknown。观察器退出码不表示 Codex 的执行结果 |
+| `server` | 只读轮询本机已有 [App Server](https://learn.chatgpt.com/docs/app-server) 可见的主线程 | 无已加载线程、连接断开或状态不全时显示 unknown。不能保证覆盖桌面端，轮询可能漏掉短任务 |
+
+每次只选一种来源。刚启动、无法确认空闲或终态时显示「未知」。串口停发约 10 秒才会显示「连接中断」。以下命令分别用于限时探测、离线集成测试和标准输入格式演示。集成测试使用已安装的真实 CLI、临时用户目录和本机模拟模型，不使用个人账号。
+
+```bash
+uv run --project host momodesk live --source server --seconds 10
+uv run --project host python tools/test_codex_exec.py
+printf '%s\n' '{"type":"turn.started"}' '{"type":"turn.completed"}' | uv run --project host momodesk live --source exec
+```
+
+## 真机诊断与本地编译
 
 ```bash
 uv run --project host python tools/check_board.py --port "$PORT"
@@ -97,8 +122,12 @@ uv run --project host momodesk scenario | uv run --project host momodesk demo --
 
 本机开发先读 [工作约定](AGENTS.md)。仅使用 Git 中的文件即可运行上面的无板演示和测试。
 
-## 只读 Hook 示例
+## 只读 Hooks 的安装与撤销
 
-[配置模板](host/examples/hooks.json) 仅用于查看。运行 `uv run --project host python tools/hooks_config.py` 将本机路径填入模板并输出 JSON，不修改配置。只在本人授权的范围内，把生成的事件组追加到项目的 `.codex/hooks.json` 或用户的 `~/.codex/hooks.json` 其中一处。先备份原文件，保留其他事件与命令。已有同名命令不重复添加。在 Codex 中审阅并信任具体命令，重新开始一个轮次验证。
+[配置模板](host/examples/hooks.json) 包含 5 个事件。运行 `uv run --project host python tools/hooks_config.py` 只预览展开本机路径后的 JSON。已安装时无需再装。请保持当前项目和 Python 环境的位置不变，移动前先撤销。
 
-接收端退出后 Hook 仍然静默放行。停用时在 Codex 的 Hooks 页面禁用对应命令。撤销时仅移除 MomoDesk 的事件组，保留其他改动。仅当文件由本次创建且无其他配置时可移除该文件。普通 Stop 仅表示可能结束，不能触发成功提醒。助手不读取 transcript，不写原始事件，不提供审批决定。
+1. 本人同意对当前用户所有项目生效后，执行 `uv run --project host python tools/hooks_config.py --install`。仅新建默认位置 `~/.codex/hooks.json`，已有文件会拒绝覆盖。已有配置需先备份，再手动合并缺少的事件组。使用自定义 CODEX_HOME 时请核对实际路径。
+2. 在桌面端设置中的 Hooks 或 CLI 的 `/hooks` 中审阅 [命令](host/src/momodesk/hook.py) 并自行信任。用 `doctor --codex` 检查本机服务报告的启用数，再用新轮次验证实际投递。
+3. 停用时在 Codex 的 Hooks 页面禁用相应命令。撤销用 `uv run --project host python tools/hooks_config.py --remove`，仅移除与当前模板完全一致的文件。若文件有其他更改，手动移除 MomoDesk 对应条目并保留其他配置。
+
+Hook 仅向当前用户私有套接字传送事件类别及会话、轮次标识的摘要。观察器退出后仍静默放行。不读取 transcript，不记录原始事件，不提供审批决定。事件含义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
