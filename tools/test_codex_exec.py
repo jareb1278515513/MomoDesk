@@ -7,10 +7,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-
-from momodesk.live import exec_events
-from momodesk.state import Tasks
 from threading import Thread
+import time
+
+from momodesk.live import exec_events, snapshot
+from momodesk.state import Tasks
+from momodesk.usb import Usb
+
+from check_board import REPORT
 
 
 class Model(BaseHTTPRequestHandler):
@@ -67,15 +71,61 @@ stream_max_retries = 0
         assert "turn.started" in events
         assert ("turn.failed" if fail else "turn.completed") in events
         tasks = Tasks("exec")
-        observed = [tasks.update(i, event).state
+        observed = [tasks.update(i, event)
                     for i, event in enumerate(exec_events(result.stdout.splitlines()))]
-        assert observed == ["running", "failed" if fail else "completed"]
-        print("助手", observed)
+        states = [task.state for task in observed]
+        assert states == ["running", "failed" if fail else "completed"]
+        print("助手", states)
+        return observed
+
+
+def verify_board(port, runs):
+    """将受控 CLI 返回的匿名状态逐项回放，每项等待对应序号的板端报告。"""
+    link = Usb(port)
+    buffer = bytearray()
+    counts = []
+    try:
+        for pet, tasks in zip(("cat", "neon"), runs, strict=True):
+            for task in tasks:
+                value = snapshot(task, pet, 60)
+                first = link.sent + 1
+                limit = time.monotonic() + 10
+                while (now := time.monotonic()) < limit:
+                    # 首次打开后设备可能仍在启动。保持与前台观察器相同的心跳。
+                    link.send(value, now)
+                    if not link.port:
+                        raise RuntimeError("设备不可用或串口已占用")
+                    buffer.extend(link.port.read(512))
+                    if b"\n" not in buffer:
+                        if len(buffer) > 1024:
+                            buffer.clear()
+                        time.sleep(0.05)
+                        continue
+                    line, _, buffer = buffer.partition(b"\n")
+                    match = REPORT.fullmatch(line.strip())
+                    if not match:
+                        continue
+                    seq, state, neon, page, level, plays, _, _, missing = map(int, match.groups())
+                    if not first <= seq <= link.session.seq:
+                        print("等待当前帧，板端序号", seq, "状态", state)
+                        continue
+                    expected = {"running": 0, "completed": 1, "failed": 3}[task.state]
+                    assert (state, neon, page, level, missing) == (expected, int(pet == "neon"), 0, 60, 0)
+                    print("板端确认", seq, pet, task.state, "累计提醒", plays)
+                    counts.append(plays)
+                    break
+                else:
+                    raise TimeoutError("未收到对应状态的板端报告")
+        assert [v - counts[0] for v in counts] == [0, 1, 1, 1]
+    finally:
+        link.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--codex", default=shutil.which("codex"))
+    parser.add_argument("--port", help="向已确认的设备回放受控测试状态并核对回传")
     args = parser.parse_args()
-    for fail in [False, True]:
-        check(args.codex, fail)
+    runs = [check(args.codex, fail) for fail in (False, True)]
+    if args.port:
+        verify_board(args.port, runs)

@@ -47,6 +47,8 @@ uv run --project host python tools/test_codex_exec.py
 printf '%s\n' '{"type":"turn.started"}' '{"type":"turn.completed"}' | uv run --project host momodesk live --source exec
 ```
 
+连接已确认的设备后，可用 `uv run --project host python tools/test_codex_exec.py --port "$PORT"` 将受控测试结果逐项回放到板上。橘猫显示运行和完成，电子表情显示运行和失败。按板端回报核对状态和提醒次数，仅完成时增加一次提醒。测试只回放匿名状态，故意延长各状态以等待回报。
+
 ## 真机诊断与本地编译
 
 ```bash
