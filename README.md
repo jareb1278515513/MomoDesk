@@ -57,9 +57,11 @@ printf '%s\n' '{"type":"turn.started"}' '{"type":"turn.completed"}' | uv run --p
 
 1. 如已安装原版五项，先在原终端按 Ctrl+C 退出旧观察器。确认允许对当前用户的所有 Codex 项目生效后，运行 `uv run --project host python tools/hooks_config.py --add-questions`。仅支持原版未改动的五项文件，先在同目录备份。新安装见下文。
 2. 在 Codex 的 Hooks 设置中核对并信任新增的 PreToolUse、PostToolUse。两项只匹配 `^request_user_input(_async)?$`，命令末尾为 `momodesk/hook.py`。用 `momodesk doctor --codex` 核对启用数。只撤销这两项可用 `uv run --project host python tools/hooks_config.py --remove-questions`。
-3. 运行下方带端口的 trace，在另一桌面对话发起新轮次并要求 Codex 使用选项提问。停留约 10 秒再回答。观察同一轮次的 PreToolUse → waiting、PostToolUse → running 和板端回报。多个问题全部结束后才解除等待。只收到普通 Stop 时仍不能判定成功。
+3. 运行下方带端口的 trace，在另一桌面对话发起新轮次并要求 Codex 使用选项提问。停留约 10 秒再回答。观察同一轮次的 PreToolUse → waiting、回答后的 running 或终态，以及板端回报。多个问题全部结束后才解除等待。只收到普通 Stop 时仍不能判定成功。
 
-只按问答工具调用的生命周期提示。纯文字提问、未投递工具事件的界面或异步工具提前返回后的等待均无法保证覆盖。命令审批仍要求已核实的等待标志。诊断不读取对话记录。
+桌面端可能在卡片刚出现时就发出 PostToolUse。两次回调间隔不足 1 秒时，助手保留等待，直到同轮有新的 UserPromptSubmit、已核实的输入等待解除或轮次结束。模型继续请求不会清除问答。间隔达到 1 秒时按同步问答处理，工具返回即解除对应请求。
+
+这个时间阈值是经验值。极快的回答、投递延迟或同轮追加的其他消息可能使提示提前消失或多停留一段时间。纯文字提问和无工具事件的界面无法覆盖。命令审批仍要求已核实的等待标志。诊断不读取对话记录。
 
 ### M3 事件诊断与可选核验
 

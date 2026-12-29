@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 
 HOLD_MS = {"completed": 120_000, "stopped": 3_000}
+# 桌面问答可能在发出卡片后立即返回，不能把这个回调当成用户已回答。
+QUICK_RETURN_MS = 1_000
 TERMINAL = {"completed", "failed", "stopped", "interrupted"}
 TURN_EVENTS = TERMINAL | {
     "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop", "uncertain",
@@ -43,6 +45,11 @@ class _Turn:
     seq: int = -1
     seen: bool = False
     notice: str | None = None
+
+    def clear_questions(self):
+        for request in list(self.pending):
+            if request.startswith("input:"):
+                del self.pending[request]
 
     def accept(self, event: Event) -> bool:
         if event.event_id and event.event_id in self.events:
@@ -129,9 +136,12 @@ class Tasks:
                 if self.can_rest and turn.state == "unknown":
                     turn.state, turn.end = "idle", now
             return None
-        if not event.turn or kind not in TURN_EVENTS:
+        question = self.source == "hooks" and kind in ("question", "question_end")
+        if not event.turn or (not question and kind not in TURN_EVENTS):
             return None
         key = (event.source, event.session, event.turn)
+        if question and (not event.request or key not in self.turns):
+            return None
         if key not in self.turns:
             if kind in ("resolve", "seen", "permission", "tool_error", "uncertain"):
                 return None
@@ -149,9 +159,27 @@ class Tasks:
             return None
 
         match kind:
+            case "question":
+                if "question_end:" + event.request not in turn.events:
+                    turn.pending.setdefault("input:" + event.request, now)
+                    turn.state = "waiting"
+            case "question_end":
+                request = "input:" + event.request
+                if request in turn.pending:
+                    since = turn.pending.pop(request)
+                    if now - since < QUICK_RETURN_MS:
+                        turn.pending["input:sent:" + event.request] = since
+                    elif not turn.pending:
+                        turn.state = "running"
             case "start":
                 if turn.start is None:
                     turn.start = now
+                elif self.source == "hooks":
+                    # 同轮 UserPromptSubmit 无调用号，只解除最早一项已发出的异步问答。
+                    sent = (k for k in turn.pending if k.startswith("input:sent:"))
+                    first = min(sent, key=turn.pending.get, default=None)
+                    if first is not None:
+                        del turn.pending[first]
                 if not turn.pending:
                     turn.state = "running"
             case "wait" if event.request:
@@ -159,6 +187,8 @@ class Tasks:
                 turn.state = "waiting"
             case "resolve" if event.request in turn.pending:
                 del turn.pending[event.request]
+                if self.source == "hooks" and event.request == "waitingOnUserInput":
+                    turn.clear_questions()
                 if not turn.pending:
                     turn.state = "running"
             case "uncertain":
@@ -167,6 +197,8 @@ class Tasks:
                 return turn
             case "Stop" | "stop":
                 # Stop 可能继续执行，后续确证仍可更新本轮。
+                if self.source == "hooks":
+                    turn.clear_questions()
                 if not turn.pending:
                     turn.state = "unknown"
                     return turn
