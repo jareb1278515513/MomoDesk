@@ -53,3 +53,22 @@ def test_insecure_directory(tmp_path):
     os.chmod(folder, 0o755)
     with pytest.raises(PermissionError), listen(folder / "s"):
         pass
+
+
+def test_install_and_remove_only_unchanged_file(tmp_path):
+    root = tmp_path / ".codex"
+    root.mkdir()
+    config = root / "config.toml"
+    config.write_text("# existing")
+    target = root / "hooks.json"
+
+    def run(flag):
+        return subprocess.run([sys.executable, ROOT / "tools/hooks_config.py", flag],
+                              capture_output=True, env={"HOME": str(tmp_path)}).returncode
+
+    assert run("--install") == 0
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert run("--remove") == 0 and not target.exists()
+    target.write_text('{"hooks":{}}')
+    assert run("--install") and run("--remove")
+    assert target.read_text() == '{"hooks":{}}' and config.read_text() == "# existing"
