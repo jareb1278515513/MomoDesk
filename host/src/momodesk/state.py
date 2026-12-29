@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-HOLD_MS = {"completed": 8000, "stopped": 3000}
+HOLD_MS = {"completed": 120_000, "stopped": 3_000}
 TERMINAL = {"completed", "failed", "stopped", "interrupted"}
 TURN_EVENTS = TERMINAL | {
     "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop", "uncertain",
@@ -75,7 +75,8 @@ class Tasks:
 
     def __init__(self, source: str = "demo", *, known_idle: bool = False):
         self.source = source
-        self.healthy = known_idle
+        # 休息是本机已观察任务的展示状态，不推断其他窗口是否空闲。
+        self.can_rest = known_idle
         self.turns: dict[tuple[str, str, str], _Turn] = {}
         self.now = 0
         self.notices = 0
@@ -85,9 +86,11 @@ class Tasks:
         if now < self.now:
             raise ValueError("单调时间不能倒退")
         self.now = now
-        ended = None
+        result = None
+        lost = False
         if event.source == self.source and not event.child:
-            ended = self._apply(now, event)
+            lost = event.kind == "lost"
+            result = self._apply(now, event)
 
         active = waiting = 0
         best = None
@@ -95,6 +98,10 @@ class Tasks:
         for turn in self.turns.values():
             active += turn.state in ("running", "waiting")
             waiting += turn.state == "waiting"
+            # 结果只在首次产生或连续占据前台时可见，抢占后不补播。
+            if turn.state in HOLD_MS and turn is not result:
+                if turn is not self.front or lost or (result and result.state == "unknown"):
+                    continue
             rank = turn.rank(now)
             if rank is not None and (best is None or rank < best):
                 best, front = rank, turn
@@ -103,8 +110,8 @@ class Tasks:
             self.front.notice = None
         self.front = front
         if front is None:
-            return Task("idle" if self.healthy else "unknown")
-        if front is ended and front.state in HOLD_MS:
+            return Task("idle" if self.can_rest else "unknown")
+        if front is result and front.state in HOLD_MS:
             self.notices += 1
             front.notice = f"N{self.notices}"
         last = front.end if front.end is not None else now
@@ -114,12 +121,12 @@ class Tasks:
     def _apply(self, now: int, event: Event) -> _Turn | None:
         kind = event.kind
         if kind in ("lost", "idle"):
-            self.healthy = kind == "idle"
+            self.can_rest = kind == "idle"
             for turn in self.turns.values():
                 if turn.end is None:
                     turn.pending.clear()
                     turn.state = "unknown"
-                if self.healthy and turn.state == "unknown":
+                if self.can_rest and turn.state == "unknown":
                     turn.state, turn.end = "idle", now
             return None
         if not event.turn or kind not in TURN_EVENTS:
@@ -138,6 +145,7 @@ class Tasks:
             # 不同的主轮次终态相互矛盾。保留原结束时间，不复活或追加提醒。
             if turn.state in TERMINAL and kind in TERMINAL and kind != turn.state:
                 turn.state, turn.notice = "unknown", None
+                return turn
             return None
 
         match kind:
@@ -156,13 +164,17 @@ class Tasks:
             case "uncertain":
                 turn.pending.clear()
                 turn.state = "unknown"
+                return turn
             case "Stop" | "stop":
                 # Stop 可能继续执行，后续确证仍可更新本轮。
                 if not turn.pending:
                     turn.state = "unknown"
+                    return turn
             case "completed" | "failed" | "stopped" | "interrupted":
                 turn.pending.clear()
                 turn.state = "unknown" if kind == "interrupted" else kind
+                if kind in HOLD_MS:
+                    self.can_rest = True
                 turn.end = max(turn.start or 0, now - max(0, event.age_ms))
                 return turn
         return None

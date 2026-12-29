@@ -19,19 +19,19 @@ def scenario() -> Iterator[dict]:
     yield {"ms": 1500, "event": "completed", "turn": "B"}
     yield {"ms": 1600, "event": "switch"}
     yield {"ms": 2200, "event": "completed", "turn": "B"}
-    yield {"ms": 9499, "event": "tick"}
-    yield {"ms": 9500, "event": "tick"}
-    yield {"ms": 10000, "event": "start", "turn": "C"}
-    yield {"ms": 11000, "event": "switch"}
-    yield {"ms": 11200, "event": "Stop", "turn": "C"}
-    yield {"ms": 11400, "event": "start", "turn": "C"}
-    yield {"ms": 12000, "event": "stopped", "turn": "C"}
-    yield {"ms": 15000, "event": "lost"}
-    yield {"ms": 15001, "event": "disconnect"}
-    yield {"ms": 24999, "event": "tick"}
-    yield {"ms": 25000, "event": "tick"}
-    yield {"ms": 25050, "event": "idle"}
-    yield {"ms": 25100, "event": "reconnect"}
+    yield {"ms": 121499, "event": "tick"}
+    yield {"ms": 121500, "event": "tick"}
+    yield {"ms": 122000, "event": "start", "turn": "C"}
+    yield {"ms": 123000, "event": "switch"}
+    yield {"ms": 123200, "event": "Stop", "turn": "C"}
+    yield {"ms": 123400, "event": "start", "turn": "C"}
+    yield {"ms": 124000, "event": "stopped", "turn": "C"}
+    yield {"ms": 127000, "event": "lost"}
+    yield {"ms": 127001, "event": "disconnect"}
+    yield {"ms": 136999, "event": "tick"}
+    yield {"ms": 137000, "event": "tick"}
+    yield {"ms": 137050, "event": "idle"}
+    yield {"ms": 137100, "event": "reconnect"}
 
 
 def _parse(row: dict, previous: int) -> tuple[int, Event]:

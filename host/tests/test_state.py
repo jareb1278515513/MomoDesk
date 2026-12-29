@@ -40,9 +40,9 @@ def test_identity_order_and_silence():
     assert send(900002, Event("idle")) == Task("idle")
 
 
-@pytest.mark.parametrize(("state", "duration"), [("completed", 8000), ("stopped", 3000)])
+@pytest.mark.parametrize(("state", "duration"), [("completed", 120_000), ("stopped", 3000)])
 def test_frozen_terminal_and_exact_expiry(state, duration):
-    tasks = Tasks(known_idle=True)
+    tasks = Tasks()
     tasks.update(0, Event("start", "a"))
     result = Task(state, "T1", 0, 0, 1, "N1")
     assert tasks.update(1500, Event(state, "a")) == result
@@ -58,13 +58,50 @@ def test_simultaneous_results_and_hidden_notice():
     for name in "ab":
         tasks.update(0, Event("start", name))
     assert tasks.update(10, Event("completed", "a")).state == "running"
-    assert tasks.update(10, Event("completed", "b")) == Task("completed", "T1", 0, 0, 0)
     assert tasks.notices == 0
-    assert tasks.update(20, Event("stopped", "c")).notice == "N1"
+    assert tasks.update(10, Event("completed", "b")) == Task("completed", "T2", 0, 0, 0, "N1")
+    assert tasks.update(20, Event("stopped", "c")).notice == "N2"
     tasks.update(21, Event("start", "d"))
     assert tasks.update(22, Event("failed", "d")).state == "failed"
     assert tasks.update(23, Event("seen", "d")).notice is None
-    assert tasks.update(3020).id == "T1"
+    assert tasks.update(3020) == Task("idle")
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("start", "running"), ("wait", "waiting"), ("failed", "failed"),
+    ("Stop", "unknown"), ("interrupted", "unknown"), ("lost", "unknown"),
+    ("stopped", "stopped"),
+])
+def test_result_is_superseded_without_reappearing(kind, expected):
+    tasks = Tasks()
+    tasks.update(0, Event("start", "a"))
+    assert tasks.update(100, Event("completed", "a")).notice == "N1"
+    assert tasks.update(60_000, Event(kind, "b", "request")).state == expected
+    assert tasks.update(60_001, Event("completed", "a")).state == expected
+    assert tasks.update(64_000, Event("idle")).state != "completed"
+
+
+def test_verified_completion_keeps_original_deadline_then_rests():
+    tasks = Tasks("hooks")
+    def send(ms, kind, turn="a", age_ms=0):
+        return tasks.update(ms, Event(kind, turn, source="hooks", age_ms=age_ms))
+
+    assert tasks.update(0) == Task("unknown")
+    send(100, "start")
+    assert send(2_100, "Stop").state == "unknown"
+    completed = send(3_300, "completed", age_ms=1_200)
+    assert completed == Task("completed", "T1", 0, 0, 2, "N1")
+    assert tasks.next_expiry() == 122_100
+    assert send(10_100, "completed") == completed
+    assert send(60_000, "idle") == completed
+    assert tasks.update(122_099) == completed
+    assert tasks.update(122_100) == Task("idle")
+    assert tasks.next_expiry() is None
+    assert send(122_101, "start", "b").state == "running"
+    assert send(123_000, "completed", "b").notice == "N2"
+    assert tasks.next_expiry() == 243_000
+    assert send(123_001, "lost") == Task("unknown")
+    assert tasks.update(300_000) == Task("unknown")
 
 
 def test_weak_stop_continuation_and_unknown_interrupt():

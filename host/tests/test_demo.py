@@ -32,12 +32,12 @@ def test_demo_timeline_and_pet(pet, other):
     frames = {ms: decode(line) for ms, line in link.packets}
     assert frames[1500]["pet"] == pet and frames[1600]["pet"] == other
     assert frames[1500]["task"] == frames[1600]["task"] == frames[7600]["task"]
-    assert frames[11000]["task"]["elapsed_s"] == 1
-    assert frames[11000]["task"]["active"] == 1
-    assert frames[11000]["pet"] == pet
-    assert states[9499] == "completed" and states[9500] == "idle"
-    assert states[11200] == states[15000] == states[24999] == "unknown"
-    assert states[25000] == "offline" and states[25100] == "idle"
+    assert frames[123000]["task"]["elapsed_s"] == 1
+    assert frames[123000]["task"]["active"] == 1
+    assert frames[123000]["pet"] == pet
+    assert states[121499] == "completed" and states[121500] == "idle"
+    assert states[123200] == states[127000] == states[136999] == "unknown"
+    assert states[137000] == "offline" and states[137100] == "idle"
     assert device.seq == 1 and device.plays == 2
     assert all(frame["mode"] == "demo" for frame in frames.values())
 
@@ -82,7 +82,7 @@ def test_private_fields_never_reach_wire_or_errors(tmp_path, caplog, capsys):
 
 def test_only_stop_no_success_or_offline():
     link = Capture()
-    rows = [{"ms": 0, "event": "Stop", "turn": "a"}, {"ms": 15000, "event": "tick"}]
+    rows = [{"ms": 0, "event": "Stop", "turn": "a"}, {"ms": 127000, "event": "tick"}]
     for ms in Demo("cat", link).play(events(rows)):
         link.device.tick(ms)
         assert link.device.state in ("idle", "unknown")
@@ -97,3 +97,22 @@ def test_timeout_without_an_explicit_tick():
         link.device.tick(ms)
         states.append((ms, link.device.state))
     assert states == [(0, "idle"), (10, "idle"), (10000, "offline"), (20000, "idle")]
+
+
+def test_completion_survives_reconnect_without_extending_or_replaying():
+    link = Capture()
+    rows = [
+        {"ms": 0, "event": "start", "turn": "a"},
+        {"ms": 1000, "event": "completed", "turn": "a"},
+        {"ms": 3000, "event": "disconnect"},
+        {"ms": 60500, "event": "reconnect"},
+        {"ms": 70000, "event": "switch"},
+        {"ms": 122000, "event": "tick"},
+    ]
+    list(Demo("cat", link).play(events(rows)))
+    frames = {ms: decode(data) for ms, data in link.packets}
+    assert frames[60500]["task"]["state"] == "completed"
+    assert frames[70000]["pet"] == "neon"
+    assert frames[121000]["task"]["state"] == "idle"
+    assert all(f["task"]["notice"] is None for ms, f in frames.items() if ms >= 60500)
+    assert link.device.plays == 1

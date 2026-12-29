@@ -96,9 +96,9 @@ def test_verified_flags_and_resumption(monkeypatch):
         while event := worker.poll():
             result = tasks.update(i+1, event)
         assert result.state == ("waiting" if flags else "running")
-    monkeypatch.setattr(time, "time", lambda: 113)
+    monkeypatch.setattr(time, "time", lambda: 223)
     worker._update(target, "completed", 103)
-    assert tasks.update(13000, worker.poll()).state == "unknown"
+    assert tasks.update(123000, worker.poll()).state == "idle"
     assert tasks.notices == 0 and not worker.targets
 
 

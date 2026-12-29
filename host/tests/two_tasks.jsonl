@@ -6,5 +6,5 @@
 {"ms":600,"event":"seen","turn":"A","expect":"running"}
 {"ms":1500,"event":"completed","turn":"B","expect":"completed"}
 {"ms":2200,"event":"completed","turn":"B","expect":"completed"}
-{"ms":9499,"event":"tick","expect":"completed"}
-{"ms":9500,"event":"tick","expect":"idle"}
+{"ms":121499,"event":"tick","expect":"completed"}
+{"ms":121500,"event":"tick","expect":"idle"}
