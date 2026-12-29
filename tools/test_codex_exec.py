@@ -5,9 +5,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from momodesk.live import exec_events, snapshot
@@ -26,6 +27,10 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.server.interrupt:
+            self.server.requested.set()
+            self.server.done.wait(timeout=15)
+            return
         if self.server.fail:
             self.send_error(400)
             return
@@ -42,9 +47,12 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
 
-def check(exe, fail):
+def check(exe, fail, *, interrupt=False):
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         model.fail = fail
+        model.interrupt = interrupt
+        model.requested = Event()
+        model.done = Event()
         Thread(target=model.serve_forever, daemon=True).start()
         home = Path(tmp) / ".codex"
         home.mkdir()
@@ -59,23 +67,35 @@ request_max_retries = 0
 stream_max_retries = 0
 """)
         try:
-            result = subprocess.run(
+            proc = subprocess.Popen(
                 [exe, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-                 "--json", "test"], cwd=tmp, capture_output=True, timeout=25,
+                 "--json", "test"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env={"PATH": os.environ["PATH"], "HOME": tmp, "CODEX_HOME": str(home),
                      "NO_PROXY": "127.0.0.1,localhost", "LANG": "en_US.UTF-8"})
+            try:
+                if interrupt:
+                    assert model.requested.wait(timeout=10)
+                    proc.send_signal(signal.SIGINT)
+                output, _ = proc.communicate(timeout=10 if interrupt else 25)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
         finally:
+            model.done.set()
             model.shutdown()
-        events = [json.loads(line)["type"] for line in result.stdout.splitlines()]
-        print("受控失败" if fail else "正常返回", result.returncode, events)
+        events = [json.loads(line)["type"] for line in output.splitlines()]
+        print("受控中断" if interrupt else "受控失败" if fail else "正常返回", proc.returncode, events)
         assert "turn.started" in events
-        assert ("turn.failed" if fail else "turn.completed") in events
         tasks = Tasks("exec")
         observed = [tasks.update(i, event)
-                    for i, event in enumerate(exec_events(result.stdout.splitlines()))]
+                    for i, event in enumerate(exec_events(output.splitlines()))]
         states = [task.state for task in observed]
-        assert states == ["running", "failed" if fail else "completed"]
         print("助手", states)
+        if interrupt:
+            assert states == ["running", "unknown"] and tasks.notices == 0
+        else:
+            assert states == ["running", "failed" if fail else "completed"]
         return observed
 
 
@@ -124,8 +144,11 @@ def verify_board(port, runs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--codex", default=shutil.which("codex"))
+    parser.add_argument("--interrupt", action="store_true", help="额外核对隔离 CLI 的 SIGINT 事件")
     parser.add_argument("--port", help="向已确认的设备回放受控测试状态并核对回传")
     args = parser.parse_args()
     runs = [check(args.codex, fail) for fail in (False, True)]
+    if args.interrupt:
+        check(args.codex, False, interrupt=True)
     if args.port:
         verify_board(args.port, runs)
