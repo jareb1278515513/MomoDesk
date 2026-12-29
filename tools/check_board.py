@@ -1,14 +1,10 @@
 """实机诊断。仅发送合成场景，仅输出符合 MomoDesk 白名单的回传统计。"""
 import argparse
-import re
 import time
 
 from momodesk.usb import Usb, slideshow, _open, candidates
 
-REPORT = re.compile(
-    rb"MOMO seq=(\d+) state=(\d+) pet=([01]) page=([012]) bl=(\d+) "
-    rb"plays=(\d+) fps10=(\d+) psram=(\d+) missing=([01])"
-)
+from momodesk.trace import REPORT
 
 
 def run(port):

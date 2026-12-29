@@ -11,6 +11,7 @@ import time
 
 from . import inbox, server
 from .state import Event, Tasks
+from .trace import Trace, log
 from .usb import Usb
 
 # 打开串口后的前三次 2 秒心跳覆盖设备启动期间可能丢失的首帧。
@@ -79,6 +80,7 @@ def run(args):
     queue = Queue(maxsize=128)
     stop = Signal()
     last = None
+    trace = Trace() if getattr(args, "command", None) == "trace" else None
     with ExitStack() as stack:
         if link:
             stack.callback(link.close)
@@ -89,6 +91,8 @@ def run(args):
             Thread(target=_reader, args=(queue,), daemon=True).start()
         else:
             Thread(target=server.watch, args=(queue, stop), daemon=True).start()
+        if trace:
+            stack.callback(trace.summary)
         print(f"只读观察 {args.source} · 按 Ctrl+C 退出", flush=True)
         event = Event("tick")
         eof = False
@@ -96,16 +100,25 @@ def run(args):
             now = time.monotonic()
             ms = int((now-start)*1000)
             task = apply(tasks, ms, event)
+            if trace:
+                trace.record(tasks, event, task)
             if last is None or (task.state, task.id, task.active, task.waiting) != (
                 last.state, last.id, last.active, last.waiting
             ):
-                print(f"{task.state} {task.id or '—'} 活跃={task.active} 等待={task.waiting}",
-                      flush=True)
+                message = f"{task.state} {task.id or '—'} 活跃={task.active} 等待={task.waiting}"
+                if trace:
+                    log(message)
+                else:
+                    print(message, flush=True)
                 last = task
             if link:
                 link.send(snapshot(task, args.pet, args.brightness), now)
+                if trace:
+                    trace.board(link)
             drained = not link or (now - start >= USB_STARTUP_SECONDS and not tasks.next_expiry())
             if now >= deadline or (eof and drained):
+                if trace and link and (not trace.matches or trace.mismatches):
+                    return 1
                 return int(link is not None and not link.sent)
             event = Event("tick")
             if args.source == "hooks":

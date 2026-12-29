@@ -49,14 +49,18 @@ def main(argv=None) -> int:
                      default="cycle")
     usb.add_argument("--seconds", type=int, default=76)
     usb.add_argument("--brightness", type=int, default=60)
-    live = commands.add_parser("live", help="只读观察 Codex，省略端口时仅输出匿名状态")
-    live.add_argument("--source", choices=("exec", "hooks", "server"), required=True)
-    live.add_argument("--port")
-    live.add_argument("--pet", choices=PETS, default="cat")
-    live.add_argument("--brightness", type=int, default=60)
-    live.add_argument("--seconds", type=int, default=0)
+    for name in ("live", "trace"):
+        tracing = name == "trace"
+        help_text = "显示脱敏事件时间线并核对板端回传" if tracing else "只读观察 Codex"
+        live = commands.add_parser(name, help=help_text)
+        live.add_argument("--source", choices=("exec", "hooks", "server"),
+                          required=not tracing, default="hooks")
+        live.add_argument("--port", help="省略端口时只在终端观察")
+        live.add_argument("--pet", choices=PETS, default="cat")
+        live.add_argument("--brightness", type=int, default=60)
+        live.add_argument("--seconds", type=int, default=600 if tracing else 0)
     args = parser.parse_args(argv)
-    if args.command == "live":
+    if args.command in ("live", "trace"):
         from .live import run
         if args.seconds < 0 or not 10 <= args.brightness <= 100:
             parser.error("秒数不能为负数，亮度范围为 10–100")
@@ -64,6 +68,9 @@ def main(argv=None) -> int:
             return run(args)
         except KeyboardInterrupt:
             return 0
+        except BlockingIOError:
+            print("观察入口正被占用，请先在旧观察器终端按 Ctrl+C", file=sys.stderr)
+            return 1
         except (ValueError, OSError):
             print("观察器无法启动或通道异常，请检查端口、目录权限和占用情况", file=sys.stderr)
             return 1
