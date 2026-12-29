@@ -39,7 +39,7 @@ uv run --project host momodesk live --source hooks --port "$PORT" --pet cat
 | `exec` | 从标准输入读取一次 [codex exec --json](https://learn.chatgpt.com/docs/non-interactive-mode) 的 turn.started、turn.completed 和 turn.failed | 仅覆盖这条管道，输入提前中断时显示 unknown。观察器退出码不表示 Codex 的执行结果 |
 | `server` | 只读轮询本机已有 [App Server](https://learn.chatgpt.com/docs/app-server) 可见的主线程 | 无已加载线程、连接断开或状态不全时显示 unknown。不能保证覆盖桌面端，轮询可能漏掉短任务 |
 
-每次只选一种来源。刚启动、无法确认空闲或终态时显示「未知」。串口停发约 10 秒才会显示「连接中断」。以下命令分别用于限时探测、离线集成测试和标准输入格式演示。集成测试使用已安装的真实 CLI、临时用户目录和本机模拟模型，不使用个人账号。
+每次只选一种来源。刚启动、无法确认空闲或终态时显示「未知」。串口停发约 10 秒才会显示「连接中断」。使用 `exec` 连接设备时，若输入很快结束，默认会维持心跳至启动后至少 6.5 秒，让设备有时间接收状态。显式时限和 Ctrl+C 优先。以下命令分别用于限时探测、离线集成测试和标准输入格式演示。集成测试使用已安装的真实 CLI、临时用户目录和本机模拟模型，不使用个人账号。
 
 ```bash
 uv run --project host momodesk live --source server --seconds 10

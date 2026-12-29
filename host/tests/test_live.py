@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,6 +45,28 @@ def test_exec_exit_with_open_pipe():
         proc.stdin.flush()
         assert proc.wait(timeout=5) == 0
         assert b"running T1" in proc.stdout.read() and not proc.stderr.read()
+
+
+@pytest.mark.parametrize("seconds,minimum,maximum", [(0, 6, 8), (3, 3, 3)])
+def test_fast_failure_survives_usb_startup(monkeypatch, seconds, minimum, maximum):
+    frames = []
+    clock = iter(range(20))
+
+    def reader(queue):
+        queue.put(Event("start", "1", source="exec"))
+        queue.put(Event("failed", "1", source="exec"))
+        queue.put(None)
+
+    def send(value, now):
+        frames.append((now, value["task"]["state"]))
+
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(live, "_reader", reader)
+    monkeypatch.setattr(live, "Usb", lambda _: SimpleNamespace(send=send, close=lambda: None, sent=1))
+    args = SimpleNamespace(port="fake", pet="cat", brightness=60, seconds=seconds, source="exec")
+    assert live.run(args) == 0
+    assert minimum <= frames[-1][0] <= maximum
+    assert frames[-1][1] == "failed"
 
 
 def test_stop_hook_continuation_and_interrupt():

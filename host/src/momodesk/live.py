@@ -13,6 +13,9 @@ from . import inbox, server
 from .state import Event, Tasks
 from .usb import Usb
 
+# 打开串口后的前三次 2 秒心跳覆盖设备启动期间可能丢失的首帧。
+USB_STARTUP_SECONDS = 6.5
+
 
 def exec_events(lines):
     """一次 codex exec --json 只关联本次调用，不沿用其中的任何真实标识。"""
@@ -101,7 +104,8 @@ def run(args):
                 last = task
             if link:
                 link.send(snapshot(task, args.pet, args.brightness), now)
-            if now >= deadline or (eof and (not link or not tasks.next_expiry())):
+            drained = not link or (now - start >= USB_STARTUP_SECONDS and not tasks.next_expiry())
+            if now >= deadline or (eof and drained):
                 return int(link is not None and not link.sent)
             event = Event("tick")
             if args.source == "hooks":
