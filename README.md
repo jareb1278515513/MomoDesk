@@ -2,7 +2,7 @@
 
 MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、Mac 性能和应用未读。
 
-**当前可用（M2 已验证，M3 部分接入）**　Mac 助手可以通过 USB 向微雪 B 款发送演示或真实 Codex 状态。桌面端已观察到任务开始、并发和用户中断。单次 CLI 调用支持明确的成功与失败。两款形象、中文、动画与灯光由设备本地绘制。真实模式下性能与未读仍为空。所有命令均在前台运行。
+**当前可用（M2 已验证，M3 部分接入）**　Mac 助手可以通过 USB 向微雪 B 款发送演示或真实 Codex 状态。桌面端已观察到任务开始、并发和用户中断，开启 `--verify` 后已核实正常完成。单次 CLI 调用支持明确的成功与失败。两款形象、中文、动画与灯光由设备本地绘制。真实模式下性能与未读仍为空。所有命令均在前台运行。
 
 ## 已烧录设备的演示
 
@@ -26,6 +26,8 @@ uv run --project host momodesk show --port "$PORT" --pet cat --brightness 60 --s
 
 先按上文同步依赖、确认端口并退出演示。使用已信任的 [只读 Hooks](#只读-hooks-的安装与撤销) 时，先启动观察器，再在 Codex 发起新任务。
 
+以下命令默认在 MomoDesk 根目录运行。若当前在其他项目，将 `--project host` 替换成 `--project "/完整路径/ESP32/host"`，也可直接运行该目录下的 `.venv/bin/momodesk doctor --codex`。
+
 ```bash
 uv run --project host momodesk doctor --codex
 uv run --project host momodesk live --source hooks --port "$PORT" --pet cat
@@ -48,6 +50,24 @@ printf '%s\n' '{"type":"turn.started"}' '{"type":"turn.completed"}' | uv run --p
 ```
 
 连接已确认的设备后，可用 `uv run --project host python tools/test_codex_exec.py --port "$PORT"` 将受控测试结果逐项回放到板上。橘猫显示运行和完成，电子表情显示运行和失败。按板端回报核对状态和提醒次数，仅完成时增加一次提醒。测试只回放匿名状态，故意延长各状态以等待回报。
+
+### M3 事件诊断与可选核验
+
+先退出占用串口或 Hook 入口的旧观察器。以下命令任选一条。先启动观察，再在桌面端提交新轮次。无需修改原有五项 Hook 的配置。
+
+```bash
+uv run --project host momodesk trace --seconds 600
+uv run --project host momodesk trace --verify --port "$PORT" --seconds 600
+uv run --project host momodesk live --source hooks --verify --port "$PORT" --pet neon
+```
+
+- `trace` 默认观察 hooks 600 秒。终端显示本地时间、事件对应的匿名编号和主显示状态。可改用 `--source exec` 或 `--source server`。不保存事件文件。只有一项 PermissionRequest 或 Stop 时，分别保留原状态或显示未知。
+- 指定端口时，trace 同时核对固件报告的序号、状态、形象、页面、亮度及缺字标志。统计中的匹配次数只表示收到的周期报告，约两秒一次，短状态可能没有回报。正常到时如未收到匹配报告、出现不符或端口断开，返回非零。用 Ctrl+C 可提前退出。
+- `--verify` 仅适用于 hooks。开启时，当前用户各项目新主轮次的会话 ID 会经专用私有套接字传给观察器，只在本机内存使用。观察器通过已有 App Server 查询该会话最近四轮的元数据，省略对话条目，按轮次摘要精确匹配。只采信有时间证据的明确完成或失败。无法匹配或接口不可用时不推断终态。退出即停用，再次启动时默认关闭。
+- 受控 CLI 中断测试用 `uv run --project host python tools/test_codex_exec.py --interrupt`。它只向临时环境的测试子进程发 SIGINT。若 JSONL 只有开始，管道结束时显示 unknown。单凭退出码无法区分中断与失败。
+- 受控审批测试用 `uv run --project host python tools/test_codex_approval.py`。在临时 HOME 中启动只用标准流的 CLI App Server，本地模拟模型请求一次 pwd 审批。测试程序只观察并取消自己的测试轮次，不答复审批。追加 `--port "$PORT"` 可同步核对等待和撤销后的设备回报。此测试无法证明日常桌面会话的审批可见性。
+
+确认完成后提示保留至轮次结束后 8 秒，主动停止保留 3 秒。若没有其他可确认的任务，也没有全局空闲证据，随后显示「状态未知」。这时 USB 仍在发送心跳。
 
 ## 真机诊断与本地编译
 
@@ -132,4 +152,4 @@ uv run --project host momodesk scenario | uv run --project host momodesk demo --
 2. 在桌面端设置中的 Hooks 或 CLI 的 `/hooks` 中审阅 [命令](host/src/momodesk/hook.py) 并自行信任。用 `doctor --codex` 检查本机服务报告的启用数，再用新轮次验证实际投递。
 3. 停用时在 Codex 的 Hooks 页面禁用相应命令。撤销用 `uv run --project host python tools/hooks_config.py --remove`，仅移除与当前模板完全一致的文件。若文件有其他更改，手动移除 MomoDesk 对应条目并保留其他配置。
 
-Hook 仅向当前用户私有套接字传送事件类别及会话、轮次标识的摘要。观察器退出后仍静默放行。不读取 transcript，不记录原始事件，不提供审批决定。事件含义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
+默认只向当前用户私有套接字传送事件类别及会话、轮次标识的摘要。使用 `--verify` 的额外范围见上文。观察器退出后仍静默放行。不读取 transcript，不记录原始事件，不提供审批决定。事件含义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
