@@ -96,3 +96,9 @@ uv run --project host momodesk scenario | uv run --project host momodesk demo --
 | 给 Codex 发什么 | [07 · 开发提示词](doc/07-prompts.md) |
 
 本机开发先读 [工作约定](AGENTS.md)。仅使用 Git 中的文件即可运行上面的无板演示和测试。
+
+## 只读 Hook 示例
+
+[配置模板](host/examples/hooks.json) 仅用于查看。运行 `uv run --project host python tools/hooks_config.py` 将本机路径填入模板并输出 JSON，不修改配置。只在本人授权的范围内，把生成的事件组追加到项目的 `.codex/hooks.json` 或用户的 `~/.codex/hooks.json` 其中一处。先备份原文件，保留其他事件与命令。已有同名命令不重复添加。在 Codex 中审阅并信任具体命令，重新开始一个轮次验证。
+
+接收端退出后 Hook 仍然静默放行。停用时在 Codex 的 Hooks 页面禁用对应命令。撤销时仅移除 MomoDesk 的事件组，保留其他改动。仅当文件由本次创建且无其他配置时可移除该文件。普通 Stop 仅表示可能结束，不能触发成功提醒。助手不读取 transcript，不写原始事件，不提供审批决定。
