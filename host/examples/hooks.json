@@ -54,6 +54,30 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^request_user_input(_async)?$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<PYTHON> -I -S <HOOK_SCRIPT>",
+            "timeout": 1
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^request_user_input(_async)?$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<PYTHON> -I -S <HOOK_SCRIPT>",
+            "timeout": 1
+          }
+        ]
+      }
     ]
   }
 }

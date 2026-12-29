@@ -1,6 +1,6 @@
 """前台观察器。每次只使用一个来源，默认仅在终端显示匿名状态。"""
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 import json
 from queue import Empty, Queue
@@ -51,6 +51,14 @@ def snapshot(task, pet, brightness):
 
 
 def apply(tasks, now, event):
+    if event.kind in ("question", "question_end"):
+        key = (event.source, event.session, event.turn)
+        turn = tasks.turns.get(key)
+        if event.source != "hooks" or not turn or turn.end is not None or not event.request:
+            return tasks.update(now)
+        if event.kind == "question" and "question_end:" + event.request in turn.events:
+            return tasks.update(now)
+        event = replace(event, kind="wait" if event.kind == "question" else "resolve")
     if event.kind == "attempt":
         # 模型重试不是新任务。仅已有同一主轮次的继续证据能解除 Stop。
         key = (event.source, event.session, event.turn)

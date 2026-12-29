@@ -48,6 +48,12 @@ def receive(sock, register=None):
     if not all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
                for v in (session, turn)):
         return None
+    if kind in ("question", "question_end"):
+        if len(row) != 4 or not isinstance(row[3], str) or not re.fullmatch("[a-f0-9]{64}", row[3]):
+            return None
+        # 问答关联号已经在 Hook 中取摘要，绝不能作为会话查询键传给核验器。
+        return Event(kind, turn, request=row[3], session=session, source="hooks",
+                     event_id=kind + ":" + row[3])
     event = Event(kind, turn, session=session, source="hooks")
     if len(row) == 4:
         key = row[3]

@@ -37,7 +37,7 @@ uv run --project host momodesk live --source hooks --port "$PORT" --pet cat
 
 | 来源 | 能确认什么 | 限制 |
 | --- | --- | --- |
-| `hooks` | 主轮次开始、并发、明确中断，已有轮次继续请求模型时可恢复运行 | 不能补收历史。普通 Stop 回到 unknown，PermissionRequest 不能单独确认等待。静默丢失终态时可能保留运行状态 |
+| `hooks` | 主轮次开始、并发、明确中断，已有轮次继续请求模型时可恢复运行。安装问答两项后，匹配的问答调用可显示等待并恢复 | 不能补收历史。普通 Stop 回到 unknown，PermissionRequest 不能单独确认等待。静默丢失终态时可能保留运行状态 |
 | `exec` | 从标准输入读取一次 [codex exec --json](https://learn.chatgpt.com/docs/non-interactive-mode) 的 turn.started、turn.completed 和 turn.failed | 仅覆盖这条管道，输入提前中断时显示 unknown。观察器退出码不表示 Codex 的执行结果 |
 | `server` | 只读轮询本机已有 [App Server](https://learn.chatgpt.com/docs/app-server) 可见的主线程 | 无已加载线程、连接断开或状态不全时显示 unknown。不能保证覆盖桌面端，轮询可能漏掉短任务 |
 
@@ -51,9 +51,19 @@ printf '%s\n' '{"type":"turn.started"}' '{"type":"turn.completed"}' | uv run --p
 
 连接已确认的设备后，可用 `uv run --project host python tools/test_codex_exec.py --port "$PORT"` 将受控测试结果逐项回放到板上。橘猫显示运行和完成，电子表情显示运行和失败。按板端回报核对状态和提醒次数，仅完成时增加一次提醒。测试只回放匿名状态，故意延长各状态以等待回报。
 
+### 桌面端让我选选项，桌宠却还在工作
+
+命令权限审批和向用户提问走不同的事件。原有五项 Hook 没有问答事件。当本机服务看不到桌面实时线程时，仅打开 `--verify` 也收不到等待标志。
+
+1. 如已安装原版五项，先在原终端按 Ctrl+C 退出旧观察器。确认允许对当前用户的所有 Codex 项目生效后，运行 `uv run --project host python tools/hooks_config.py --add-questions`。仅支持原版未改动的五项文件，先在同目录备份。新安装见下文。
+2. 在 Codex 的 Hooks 设置中核对并信任新增的 PreToolUse、PostToolUse。两项只匹配 `^request_user_input(_async)?$`，命令末尾为 `momodesk/hook.py`。用 `momodesk doctor --codex` 核对启用数。只撤销这两项可用 `uv run --project host python tools/hooks_config.py --remove-questions`。
+3. 运行下方带端口的 trace，在另一桌面对话发起新轮次并要求 Codex 使用选项提问。停留约 10 秒再回答。观察同一轮次的 PreToolUse → waiting、PostToolUse → running 和板端回报。多个问题全部结束后才解除等待。只收到普通 Stop 时仍不能判定成功。
+
+只按问答工具调用的生命周期提示。纯文字提问、未投递工具事件的界面或异步工具提前返回后的等待均无法保证覆盖。命令审批仍要求已核实的等待标志。诊断不读取对话记录。
+
 ### M3 事件诊断与可选核验
 
-先退出占用串口或 Hook 入口的旧观察器。以下命令任选一条。先启动观察，再在桌面端提交新轮次。无需修改原有五项 Hook 的配置。
+先退出占用串口或 Hook 入口的旧观察器。以下命令任选一条。先启动观察，再在桌面端提交新轮次。原有五项 Hook 可继续核验终态。要监控选项问答，需要另加两项并亲自审阅信任。
 
 ```bash
 uv run --project host momodesk trace --seconds 600
@@ -147,10 +157,10 @@ uv run --project host momodesk scenario | uv run --project host momodesk demo --
 
 ## 只读 Hooks 的安装与撤销
 
-[配置模板](host/examples/hooks.json) 包含 5 个事件。运行 `uv run --project host python tools/hooks_config.py` 只预览展开本机路径后的 JSON。已安装时无需再装。请保持当前项目和 Python 环境的位置不变，移动前先撤销。
+[配置模板](host/examples/hooks.json) 包含 7 个事件。运行 `uv run --project host python tools/hooks_config.py` 只预览展开本机路径后的 JSON。已装七项时无需再装。请保持当前项目和 Python 环境的位置不变，移动前先撤销。
 
 1. 本人同意对当前用户所有项目生效后，执行 `uv run --project host python tools/hooks_config.py --install`。仅新建默认位置 `~/.codex/hooks.json`，已有文件会拒绝覆盖。已有配置需先备份，再手动合并缺少的事件组。使用自定义 CODEX_HOME 时请核对实际路径。
 2. 在桌面端设置中的 Hooks 或 CLI 的 `/hooks` 中审阅 [命令](host/src/momodesk/hook.py) 并自行信任。用 `doctor --codex` 检查本机服务报告的启用数，再用新轮次验证实际投递。
 3. 停用时在 Codex 的 Hooks 页面禁用相应命令。撤销用 `uv run --project host python tools/hooks_config.py --remove`，仅移除与当前模板完全一致的文件。若文件有其他更改，手动移除 MomoDesk 对应条目并保留其他配置。
 
-默认只向当前用户私有套接字传送事件类别及会话、轮次标识的摘要。使用 `--verify` 的额外范围见上文。观察器退出后仍静默放行。不读取 transcript，不记录原始事件，不提供审批决定。事件含义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
+默认只向当前用户私有套接字传送事件类别及会话、轮次标识的摘要。问答两项额外传递工具调用标识的摘要，不传问题、选项或回答。使用 `--verify` 的额外范围见上文。观察器退出后仍静默放行。不读取 transcript，不记录原始事件，不提供审批决定。事件含义见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。

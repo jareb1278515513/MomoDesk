@@ -24,7 +24,8 @@ def test_forward_and_exclusion(tmp_path, monkeypatch, name, kind):
         assert path.stat().st_mode & 0o777 == 0o600
         with pytest.raises(BlockingIOError), listen(path):
             pass
-        raw = json.dumps(dict(PRIVATE, hook_event_name=name)).encode()
+        raw = json.dumps(dict(PRIVATE, hook_event_name=name, tool_name="request_user_input",
+                              tool_use_id="private-call")).encode()
         hook.forward(raw, path)
         event = receive(sock)
         assert event.kind == kind and event.source == "hooks"
@@ -87,7 +88,21 @@ def test_install_and_remove_only_unchanged_file(tmp_path):
 
     assert run("--install") == 0
     assert target.stat().st_mode & 0o777 == 0o600
+    full = target.read_bytes()
+    assert run("--remove-questions") == 0
+    basic = target.read_bytes()
+    assert set(json.loads(basic)["hooks"]) == set(hook.KINDS) - {"PreToolUse", "PostToolUse"}
+    assert run("--remove-questions") and target.read_bytes() == basic
+    assert run("--add-questions") == 0 and target.read_bytes() == full
+    assert run("--add-questions") and target.read_bytes() == full
+    backups = list(root.glob("hooks.json.momodesk-*"))
+    assert {p.read_bytes() for p in backups} == {basic, full}
+    assert all(p.stat().st_mode & 0o777 == 0o600 for p in backups + [target])
     assert run("--remove") == 0 and not target.exists()
     target.write_text('{"hooks":{}}')
     assert run("--install") and run("--remove")
+    assert run("--add-questions") and run("--remove-questions")
     assert target.read_text() == '{"hooks":{}}' and config.read_text() == "# existing"
+    target.unlink()
+    target.symlink_to(backups[0])
+    assert run("--add-questions") and run("--remove-questions") and target.is_symlink()

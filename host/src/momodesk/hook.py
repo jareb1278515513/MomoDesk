@@ -8,7 +8,9 @@ import stat
 import sys
 
 KINDS = {"UserPromptSubmit": "start", "Stop": "Stop", "Interrupt": "stopped",
-         "PermissionRequest": "permission", "PreModelRequest": "attempt"}
+         "PermissionRequest": "permission", "PreModelRequest": "attempt",
+         "PreToolUse": "question", "PostToolUse": "question_end"}
+QUESTION_TOOLS = ("request_user_input", "request_user_input_async")
 MAX_INPUT = 1024 * 1024
 
 
@@ -29,6 +31,10 @@ def redact(row):
     if not isinstance(name, str) or name not in KINDS:
         return None
     ids = [row.get("session_id"), row.get("turn_id")]
+    if name in ("PreToolUse", "PostToolUse"):
+        if row.get("tool_name") not in QUESTION_TOOLS:
+            return None
+        ids.append(row.get("tool_use_id"))
     if not all(isinstance(v, str) and 0 < len(v) <= 256 for v in ids):
         return None
     return [KINDS[name], *(hashlib.sha256(v.encode()).hexdigest() for v in ids)]
