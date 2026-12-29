@@ -55,6 +55,25 @@ def test_insecure_directory(tmp_path):
         pass
 
 
+def test_isolated_process_with_and_without_listener(tmp_path, monkeypatch):
+    # 相对 HOME 避免 macOS 临时目录超出 Unix 套接字的路径长度。
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", ".")
+    raw = json.dumps(dict(PRIVATE, hook_event_name="UserPromptSubmit")).encode()
+
+    def send():
+        result = subprocess.run([sys.executable, "-I", "-S", hook.__file__], input=raw,
+                                env={"HOME": "."}, capture_output=True, timeout=2)
+        assert result.returncode == 0 and result.stdout == result.stderr == b""
+
+    with listen() as sock:
+        send()
+        event = receive(sock)
+        assert event.kind == "start" and "private" not in str(vars(event))
+    send()
+    assert not hook.endpoint().exists()
+
+
 def test_install_and_remove_only_unchanged_file(tmp_path):
     root = tmp_path / ".codex"
     root.mkdir()

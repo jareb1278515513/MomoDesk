@@ -34,7 +34,8 @@ def _demo(args):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="momodesk", description="默默桌宠 Mac 助手")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="检查本地运行环境")
+    doctor = commands.add_parser("doctor", help="检查本地运行环境")
+    doctor.add_argument("--codex", action="store_true", help="只读检查现有 App Server")
     commands.add_parser("scenario", help="向标准输出生成合成事件 JSONL")
     demo = commands.add_parser("demo", help="快速回放至虚拟设备")
     demo.add_argument("--transport", choices=("memory", "pty"), default="memory")
@@ -48,7 +49,24 @@ def main(argv=None) -> int:
                      default="cycle")
     usb.add_argument("--seconds", type=int, default=76)
     usb.add_argument("--brightness", type=int, default=60)
+    live = commands.add_parser("live", help="只读观察 Codex，省略端口时仅输出匿名状态")
+    live.add_argument("--source", choices=("exec", "hooks", "server"), required=True)
+    live.add_argument("--port")
+    live.add_argument("--pet", choices=PETS, default="cat")
+    live.add_argument("--brightness", type=int, default=60)
+    live.add_argument("--seconds", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.command == "live":
+        from .live import run
+        if args.seconds < 0 or not 10 <= args.brightness <= 100:
+            parser.error("秒数不能为负数，亮度范围为 10–100")
+        try:
+            return run(args)
+        except KeyboardInterrupt:
+            return 0
+        except (ValueError, OSError):
+            print("观察器无法启动或通道异常，请检查端口、目录权限和占用情况", file=sys.stderr)
+            return 1
     if args.command in ("ports", "show"):
         from .usb import candidates, show
         if args.command == "ports":
@@ -64,8 +82,12 @@ def main(argv=None) -> int:
             return 2
     if args.command == "doctor":
         print(f"MomoDesk {version('momodesk')} · Python {platform.python_version()}")
-        print("USB 串口未连接（未探测） · 真实事件尚未验证（桌面端 / CLI）")
-        print("真实来源状态 unknown · 未请求系统权限 · 无有效帧")
+        print("本次诊断未连接 USB 串口，也未探测设备")
+        if args.codex:
+            from .server import probe
+            print(probe())
+        else:
+            print("本次未探测客户端，真实事件尚未验证 · unknown")
     elif args.command == "scenario":
         for row in scenario():
             print(json.dumps(row, separators=(",", ":")))

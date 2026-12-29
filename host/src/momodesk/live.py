@@ -1,0 +1,118 @@
+"""前台观察器。每次只使用一个来源，默认仅在终端显示匿名状态。"""
+from contextlib import ExitStack
+from dataclasses import asdict
+from datetime import datetime
+import json
+from queue import Empty, Queue
+import select
+import sys
+from threading import Event as Signal, Thread
+import time
+
+from . import inbox, server
+from .state import Event, Tasks
+from .usb import Usb
+
+
+def exec_events(lines):
+    """一次 codex exec --json 只关联本次调用，不沿用其中的任何真实标识。"""
+    active = None
+    number = 0
+    for raw in lines:
+        try:
+            row = json.loads(raw)
+            if not isinstance(row, dict):
+                break
+        except (ValueError, RecursionError):
+            break
+        kind = row.get("type")
+        if kind == "turn.started":
+            if active:
+                break
+            number += 1
+            active = str(number)
+            yield Event("start", active, source="exec")
+        elif active and kind in ("turn.completed", "turn.failed"):
+            yield Event(kind.split(".")[1], active, source="exec")
+            active = None
+    if active:
+        yield Event("lost", source="exec")
+
+
+def snapshot(task, pet, brightness):
+    return {"mode": "live", "clock": datetime.now().strftime("%H:%M"), "pet": pet,
+            "page": "codex", "brightness": brightness, "task": asdict(task),
+            "metrics": dict.fromkeys(("cpu", "ram", "battery")),
+            "apps": dict.fromkeys(("wechat", "mail", "messages"))}
+
+
+def apply(tasks, now, event):
+    if event.kind == "attempt":
+        # 模型重试不是新任务。仅已有同一主轮次的继续证据能解除 Stop。
+        key = (event.source, event.session, event.turn)
+        if key not in tasks.turns:
+            return tasks.update(now)
+        event = Event("start", event.turn, session=event.session, source=event.source)
+    return tasks.update(now, event)
+
+
+def _reader(queue):
+    try:
+        # 管道仍在写入时也允许限时退出，避免读线程持有解释器的 stdin 缓冲锁。
+        with open(sys.stdin.fileno(), "rb", closefd=False) as stream:
+            for event in exec_events(stream):
+                queue.put(event)
+    except OSError:
+        queue.put(Event("lost", source="exec"))
+    finally:
+        queue.put(None)
+
+
+def run(args):
+    tasks = Tasks(source=args.source)
+    start = time.monotonic()
+    deadline = start + args.seconds if args.seconds else float("inf")
+    link = Usb(args.port) if args.port else None
+    queue = Queue(maxsize=128)
+    stop = Signal()
+    last = None
+    with ExitStack() as stack:
+        if link:
+            stack.callback(link.close)
+        stack.callback(stop.set)
+        if args.source == "hooks":
+            sock = stack.enter_context(inbox.listen())
+        elif args.source == "exec":
+            Thread(target=_reader, args=(queue,), daemon=True).start()
+        else:
+            Thread(target=server.watch, args=(queue, stop), daemon=True).start()
+        print(f"只读观察 {args.source} · 按 Ctrl+C 退出", flush=True)
+        event = Event("tick")
+        eof = False
+        while True:
+            now = time.monotonic()
+            ms = int((now-start)*1000)
+            task = apply(tasks, ms, event)
+            if last is None or (task.state, task.id, task.active, task.waiting) != (
+                last.state, last.id, last.active, last.waiting
+            ):
+                print(f"{task.state} {task.id or '—'} 活跃={task.active} 等待={task.waiting}",
+                      flush=True)
+                last = task
+            if link:
+                link.send(snapshot(task, args.pet, args.brightness), now)
+            if now >= deadline or (eof and (not link or not tasks.next_expiry())):
+                return int(link is not None and not link.sent)
+            event = Event("tick")
+            if args.source == "hooks":
+                if select.select([sock], [], [], 0.1)[0]:
+                    event = inbox.receive(sock) or event
+            else:
+                try:
+                    item = queue.get(timeout=0.1)
+                    if item is None:
+                        eof = True
+                    else:
+                        event = item
+                except Empty:
+                    pass
