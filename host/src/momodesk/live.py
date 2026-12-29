@@ -81,12 +81,17 @@ def run(args):
     stop = Signal()
     last = None
     trace = Trace() if getattr(args, "command", None) == "trace" else None
+    verifier = None
     with ExitStack() as stack:
         if link:
             stack.callback(link.close)
         stack.callback(stop.set)
         if args.source == "hooks":
-            sock = stack.enter_context(inbox.listen())
+            sock = stack.enter_context(inbox.listen(verify=args.verify))
+            if args.verify:
+                from .verify import Verifier
+                verifier = Verifier(stop)
+                print("已启用本机元数据核验 · 仅关联新主轮次", flush=True)
         elif args.source == "exec":
             Thread(target=_reader, args=(queue,), daemon=True).start()
         else:
@@ -117,13 +122,18 @@ def run(args):
                     trace.board(link)
             drained = not link or (now - start >= USB_STARTUP_SECONDS and not tasks.next_expiry())
             if now >= deadline or (eof and drained):
-                if trace and link and (not trace.matches or trace.mismatches):
+                if trace and link and (not link.port or not trace.matches or trace.mismatches):
                     return 1
                 return int(link is not None and not link.sent)
             event = Event("tick")
             if args.source == "hooks":
-                if select.select([sock], [], [], 0.1)[0]:
-                    event = inbox.receive(sock) or event
+                checked = verifier.poll() if verifier else None
+                if checked:
+                    event = checked
+                elif select.select([sock], [], [], 0.1)[0]:
+                    event = inbox.receive(sock, verifier.register if verifier else None) or event
+                    if verifier:
+                        verifier.observe(event)
             else:
                 try:
                     item = queue.get(timeout=0.1)

@@ -59,9 +59,13 @@ def main(argv=None) -> int:
         live.add_argument("--pet", choices=PETS, default="cat")
         live.add_argument("--brightness", type=int, default=60)
         live.add_argument("--seconds", type=int, default=600 if tracing else 0)
+        live.add_argument("--verify", action="store_true",
+                          help="仅 hooks，允许在本机内存中使用会话 ID 只读核验轮次元数据")
     args = parser.parse_args(argv)
     if args.command in ("live", "trace"):
         from .live import run
+        if args.verify and args.source != "hooks":
+            parser.error("--verify 只适用于 hooks")
         if args.seconds < 0 or not 10 <= args.brightness <= 100:
             parser.error("秒数不能为负数，亮度范围为 10–100")
         try:

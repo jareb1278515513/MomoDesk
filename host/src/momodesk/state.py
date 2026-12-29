@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 HOLD_MS = {"completed": 8000, "stopped": 3000}
 TERMINAL = {"completed", "failed", "stopped", "interrupted"}
 TURN_EVENTS = TERMINAL | {
-    "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop",
+    "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop", "uncertain",
 }
 
 
@@ -19,6 +19,7 @@ class Event:
     event_id: str = field(default="", repr=False)
     seq: int | None = None
     child: bool = False
+    age_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,7 @@ class Tasks:
             return None
         key = (event.source, event.session, event.turn)
         if key not in self.turns:
-            if kind in ("resolve", "seen", "permission", "tool_error"):
+            if kind in ("resolve", "seen", "permission", "tool_error", "uncertain"):
                 return None
             self.turns[key] = _Turn(len(self.turns) + 1)
         turn = self.turns[key]
@@ -152,6 +153,9 @@ class Tasks:
                 del turn.pending[event.request]
                 if not turn.pending:
                     turn.state = "running"
+            case "uncertain":
+                turn.pending.clear()
+                turn.state = "unknown"
             case "Stop" | "stop":
                 # Stop 可能继续执行，后续确证仍可更新本轮。
                 if not turn.pending:
@@ -159,7 +163,7 @@ class Tasks:
             case "completed" | "failed" | "stopped" | "interrupted":
                 turn.pending.clear()
                 turn.state = "unknown" if kind == "interrupted" else kind
-                turn.end = now
+                turn.end = max(turn.start or 0, now - max(0, event.age_ms))
                 return turn
         return None
 

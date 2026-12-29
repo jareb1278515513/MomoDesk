@@ -37,8 +37,19 @@ def redact(row):
 def forward(raw, path):
     if len(raw) > MAX_INPUT or not private(path.parent):
         return
-    event = redact(json.loads(raw))
+    row = json.loads(raw)
+    event = redact(row)
     if event:
+        # 普通入口永远只收摘要。仅显式核验入口可以收到新主轮次的查询键。
+        alternate = path.with_suffix(".verify")
+        if not path.exists() and alternate.is_socket():
+            info = alternate.lstat()
+            if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077):
+                return
+            path = alternate
+            if event[0] == "start":
+                event.append(row["session_id"])
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.setblocking(False)
             sock.sendto(json.dumps(event).encode(), str(path))

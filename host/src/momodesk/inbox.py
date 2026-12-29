@@ -1,6 +1,7 @@
 """每个本机用户一个受限的非阻塞事件入口。"""
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from .state import Event
 
 
 @contextmanager
-def listen(path=None):
+def listen(path=None, *, verify=False):
     path = path or endpoint()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not private(path.parent):
@@ -21,8 +22,12 @@ def listen(path=None):
         socket.AF_UNIX, socket.SOCK_DGRAM
     ) as sock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if path.is_socket() and stat.S_ISSOCK(path.lstat().st_mode):
-            path.unlink()
+        alternate = path.with_suffix(".verify")
+        for target in (path, alternate):
+            if target.is_socket() and stat.S_ISSOCK(target.lstat().st_mode):
+                target.unlink()
+        if verify:
+            path = alternate
         sock.bind(str(path))
         try:
             os.chmod(path, 0o600)
@@ -32,15 +37,23 @@ def listen(path=None):
             path.unlink(missing_ok=True)
 
 
-def receive(sock):
+def receive(sock, register=None):
     try:
-        row = json.loads(sock.recv(512))
+        row = json.loads(sock.recv(513))
     except (ValueError, RecursionError):
         return None
-    if not isinstance(row, list) or len(row) != 3 or row[0] not in KINDS.values():
+    if not isinstance(row, list) or len(row) not in (3, 4) or row[0] not in KINDS.values():
         return None
-    kind, session, turn = row
+    kind, session, turn = row[:3]
     if not all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
                for v in (session, turn)):
         return None
-    return Event(kind, turn, session=session, source="hooks")
+    event = Event(kind, turn, session=session, source="hooks")
+    if len(row) == 4:
+        key = row[3]
+        if (register is None or kind != "start" or not isinstance(key, str)
+                or not re.fullmatch("[a-zA-Z0-9_-]{1,256}", key)
+                or hashlib.sha256(key.encode()).hexdigest() != session):
+            return None
+        register(event, key)
+    return event

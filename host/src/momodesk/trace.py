@@ -12,7 +12,8 @@ REPORT = re.compile(
 STATES = ("running", "completed", "waiting", "failed", "idle", "offline", "stopped",
           "unknown", "connecting")
 NAMES = {value: key for key, value in KINDS.items()}
-OTHER = {"start", "completed", "failed", "lost", "idle", "wait", "resolve", "interrupted"}
+OTHER = {"start", "completed", "failed", "lost", "idle", "wait", "resolve", "interrupted",
+         "check_pending", "check_unmatched", "check_unavailable", "check_active", "uncertain"}
 
 
 def log(message):
