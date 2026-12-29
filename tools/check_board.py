@@ -2,9 +2,60 @@
 import argparse
 import time
 
+from momodesk.live import snapshot
+from momodesk.state import Event, Tasks
+from momodesk.trace import REPORT, STATES, Trace
 from momodesk.usb import Usb, slideshow, _open, candidates
 
-from momodesk.trace import REPORT
+
+def hold(port):
+    """用真实时钟走完两分钟，中途换肤并核对设备提醒计数。"""
+    tasks, link, trace = Tasks(), Usb(port), Trace()
+    start = time.monotonic()
+    tasks.update(0, Event("start", "a"))
+    finished = before = None
+    confirmed = set()
+    previous = None
+    try:
+        while (now := time.monotonic()) - start < 140:
+            ms = int((now - start) * 1000)
+            event = Event("tick")
+            if finished is None and before is not None:
+                finished = ms
+                event = Event("completed", "a")
+            age = ms - finished if finished is not None else -1
+            task = tasks.update(ms, event)
+            expected = "running" if age < 0 else "completed" if age < 120_000 else "idle"
+            if task.state != expected:
+                return 1
+            if previous != expected:
+                print(f"主机 {expected} 完成后 {age} ms" if age >= 0 else "主机 running", flush=True)
+                previous = expected
+            value = snapshot(task, "cat" if age < 60_000 else "neon", 60)
+            value["mode"] = "demo"
+            link.send(value, now)
+            if not link.port:
+                return 1
+            count = trace.matches
+            trace.board(link)
+            if trace.mismatches or not link.port:
+                return 1
+            if trace.matches > count:
+                state, pet, plays, _ = trace.last_report
+                if STATES[state] == "running":
+                    before = plays
+                elif before is None or plays != before + 1:
+                    return 1
+                elif STATES[state] == "completed" and age < 120_000:
+                    confirmed.add(pet)
+                elif STATES[state] == "idle" and age >= 120_000:
+                    print("休息回报已收到，累计新增提醒", plays - before)
+                    return 0 if confirmed == {0, 1} else 1
+            time.sleep(0.05)
+    finally:
+        trace.summary()
+        link.close()
+    return 1
 
 
 def run(port):
@@ -103,6 +154,10 @@ def replug(port):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True)
-    parser.add_argument("--replug", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replug", action="store_true")
+    mode.add_argument("--hold", action="store_true", help="真机验证两分钟完成提示和自动休息")
     args = parser.parse_args()
+    if args.hold:
+        raise SystemExit(hold(args.port))
     raise SystemExit(replug(args.port) if args.replug else run(args.port))

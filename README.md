@@ -67,16 +67,17 @@ uv run --project host momodesk live --source hooks --verify --port "$PORT" --pet
 - 受控 CLI 中断测试用 `uv run --project host python tools/test_codex_exec.py --interrupt`。它只向临时环境的测试子进程发 SIGINT。若 JSONL 只有开始，管道结束时显示 unknown。单凭退出码无法区分中断与失败。
 - 受控审批测试用 `uv run --project host python tools/test_codex_approval.py`。在临时 HOME 中启动只用标准流的 CLI App Server，本地模拟模型请求一次 pwd 审批。测试程序只观察并取消自己的测试轮次，不答复审批。追加 `--port "$PORT"` 可同步核对等待和撤销后的设备回报。此测试无法证明日常桌面会话的审批可见性。
 
-确认完成后提示保留至轮次结束后 8 秒，主动停止保留 3 秒。若没有其他可确认的任务，也没有全局空闲证据，随后显示「状态未知」。这时 USB 仍在发送心跳。
+确认完成后，「本轮完成」从实际结束起最多保留 2 分钟，主动停止保留 3 秒。没有其他待处理或不确定的轮次时，提示到期进入「休息一下」。这是本机已观察任务的待机画面。新任务、等待确认、失败或事件源失效会立即替换完成画面，之后不再补播旧结果。绿灯只在完成时闪三次。换肤、重复事件和串口重连均不重新计时。
 
 ## 真机诊断与本地编译
 
 ```bash
 uv run --project host python tools/check_board.py --port "$PORT"
 uv run --project host python tools/check_board.py --port "$PORT" --replug
+uv run --project host python tools/check_board.py --port "$PORT" --hold
 ```
 
-第一条用 80 秒核对板端回传、三个页面、两种形象的八种状态、亮度和提醒。第二条测试串口独占和拔插，看到等待提示后再拔插同一个接口。两条分别执行。程序只解析已定义的状态统计，颜色、方向和灯光可见性需人工观察。
+第一条用 80 秒核对板端回传、三个页面、两种形象的八种状态、亮度和提醒。第二条测试串口独占和拔插，看到等待提示后再拔插同一个接口。第三条用合成事件按真实时间验证 120 秒完成提示，第 60 秒换肤，到期核对休息状态和提醒次数。三条分别执行。程序只解析已定义的状态统计，颜色、方向和灯光可见性需人工观察。
 
 编译使用 macOS arm64、Arduino CLI 1.3.1。将官方可执行文件放在 `.runtime/tools/arduino-cli`，依次执行以下命令。工具链和库均安装到项目隔离目录。资源已随仓库提供，不依赖原型或网络字体。
 
@@ -104,14 +105,14 @@ uv run --project host momodesk demo --transport memory --pet cat
 uv run --project host momodesk demo --transport memory --pet neon
 ```
 
-`doctor` 无板时报告未连接、真实事件尚未验证，正常退出。演示用模拟时钟快速走完 25.1 秒。两次运行各接收 21 帧，完成和主动停止各提醒一次。每行给出观察时刻与最近接收的序号，序号不变表示没有新帧。重新连接后使用新会话。
+`doctor` 无板时报告未连接、真实事件尚未验证，正常退出。演示用模拟时钟快速走完 137.1 秒。两次运行各接收 77 帧，完成和主动停止各提醒一次。每行给出观察时刻与最近接收的序号，序号不变表示没有新帧。重新连接后使用新会话。
 
 | 模拟时间 | 虚拟设备应显示的结果 |
 | --- | --- |
 | 300 / 500 / 600 ms | T2 等待 → T1 未查看失败 → T2 运行 |
-| 1500 / 1600 / 9500 ms | 完成 → 换肤仍为 N1，累计播放一次 → 空闲 |
-| 11200 / 12000 ms | 普通 Stop 显示 unknown，明确主动停止才显示 stopped |
-| 15000 / 25000 / 25100 ms | 来源未知 → 断线满 10 秒 offline → 重连同步最新空闲状态 |
+| 1500 / 1600 / 121500 ms | 完成 → 换肤仍为 N1，累计播放一次 → 空闲 |
+| 123200 / 124000 ms | 普通 Stop 显示 unknown，明确主动停止才显示 stopped |
+| 127000 / 137000 / 137100 ms | 来源未知 → 断线满 10 秒 offline → 重连同步最新空闲状态 |
 
 ## 回放与排障
 
@@ -120,7 +121,7 @@ uv run --project host momodesk demo --transport pty --pet neon --replay host/tes
 uv run --project host momodesk scenario | uv run --project host momodesk demo --replay -
 ```
 
-第一条通过 macOS 临时伪终端回放双任务样例，9500 ms 结束。若环境限制创建伪终端，使用 `--transport memory`。第二条生成完整合成场景并通过标准输入回放。只用合成数据，避免传入真实日志。
+第一条通过 macOS 临时伪终端回放双任务样例，121500 ms 结束。若环境限制创建伪终端，使用 `--transport memory`。第二条生成完整合成场景并通过标准输入回放。只用合成数据，避免传入真实日志。
 
 自定义 JSONL 每行含非递减整数 `ms` 和 `event`。轮次事件用 `turn`，等待和解除还需同一个 `request`。用 `{"ms":1600,"event":"switch"}` 切换本次演示形象，`tick` 推进到指定时刻。文件格式错误时按报告的行号检查，`expect` 只供测试断言。协议样例在 [protocol/snapshots.jsonl](protocol/snapshots.jsonl)，不可作为任务输入。
 
