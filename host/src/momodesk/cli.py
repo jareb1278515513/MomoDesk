@@ -42,6 +42,9 @@ def main(argv=None) -> int:
     demo.add_argument("--pet", choices=PETS, default="cat", help="初始形象")
     demo.add_argument("--replay", metavar="FILE", help="合成事件 JSONL 文件，- 代表标准输入")
     commands.add_parser("ports", help="仅列出微雪串口候选，不打开设备")
+    multi = commands.add_parser("multi", help="演示三个并发任务及两次等待，持续 32 秒")
+    multi.add_argument("--port", help="指定开发板时同时核对板端回报")
+    multi.add_argument("--pet", choices=PETS, default="cat")
     usb = commands.add_parser("show", help="向明确选定的 MomoDesk 板发送合成演示")
     usb.add_argument("--port", required=True)
     usb.add_argument("--pet", choices=PETS, default="cat")
@@ -62,6 +65,15 @@ def main(argv=None) -> int:
         live.add_argument("--verify", action="store_true",
                           help="仅 hooks，允许在本机内存中使用会话 ID 只读核验轮次元数据")
     args = parser.parse_args(argv)
+    if args.command == "multi":
+        from .multi import run
+        try:
+            return run(args)
+        except KeyboardInterrupt:
+            return 0
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
     if args.command in ("live", "trace"):
         from .live import run
         if args.verify and args.source != "hooks":
