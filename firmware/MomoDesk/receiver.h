@@ -7,6 +7,8 @@ namespace momo {
 enum State { Running, Completed, Waiting, Failed, Idle, Offline, Stopped, Unknown, Connecting };
 enum Page { Codex, Performance, Unread };
 
+enum Power { Unspecified, Charging, AC, OnBattery };
+
 struct Frame {
   State state = Connecting;
   Page page = Codex;
@@ -16,6 +18,10 @@ struct Frame {
   int32_t completed = -1; // 旧版 v1 快照没有批次统计。
   char project[13] = {};
   int32_t elapsed = -1;
+  Power power = Unspecified;
+  uint32_t usedMiB = 0, totalMiB = 0;
+  int8_t trend[30] = {};
+  uint8_t samples = 0;
   int32_t metrics[3] = {-1,-1,-1}, apps[3] = {-1,-1,-1};
   char sid[9] = {}, notice[12] = {}, clock[6] = "--:--", id[8] = {};
 };
@@ -139,6 +145,29 @@ inline bool parse(char* s, size_t n, Frame& f) {
   for (int i=0;i<3;i++) {
     if (!optional(o["metrics"],m[i],f.metrics[i],100) ||
         !optional(o["apps"],a[i],f.apps[i],INT32_MAX)) return false;
+  }
+  JsonObjectConst metrics=o["metrics"];
+  if (!metrics["power"].isNull()) {
+    if (f.metrics[2]<0) return false;
+    if (metrics["power"]=="charging") f.power=Charging;
+    else if (metrics["power"]=="ac") f.power=AC;
+    else if (metrics["power"]=="battery") f.power=OnBattery;
+    else return false;
+  }
+  if (metrics.containsKey("ram_used_mib") || metrics.containsKey("ram_total_mib")) {
+    if (f.metrics[1]<0 || !number(metrics["ram_total_mib"],1u<<24)) return false;
+    f.totalMiB=metrics["ram_total_mib"];
+    if (!f.totalMiB || !number(metrics["ram_used_mib"],f.totalMiB)) return false;
+    f.usedMiB=metrics["ram_used_mib"];
+  }
+  if (metrics.containsKey("cpu_history")) {
+    JsonArrayConst history=metrics["cpu_history"];
+    if (!history.size() || history.size()>30) return false;
+    for (JsonVariantConst v : history) {
+      if (!v.isNull() && !number(v,100)) return false;
+      f.trend[f.samples++]=v.isNull()?-1:v.as<int>();
+    }
+    if (f.trend[f.samples-1]!=f.metrics[0]) return false;
   }
   return true;
 }

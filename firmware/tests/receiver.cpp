@@ -20,6 +20,25 @@ int main() {
   assert(send("bad\n"+a+"\r",0)==1 && r.frame.state==Waiting);
   assert(r.frame.active==2 && r.frame.waiting==1 && !*r.frame.project);
   assert(r.frame.completed==-1);
+  Receiver monitor;
+  auto performance=[&](std::string extra) {
+    auto line=sub(a,"\"cpu\":32",extra+",\"cpu\":32");
+    bool ok=false;
+    for (char ch:line+"\n") ok=monitor.feed(ch,10);
+    return ok;
+  };
+  for (auto bad : {R"("power":"other")",R"("ram_total_mib":0,"ram_used_mib":0)",
+                   R"("ram_used_mib":123)",R"("ram_used_mib":5,"ram_total_mib":4)",
+                   R"("cpu_history":[101,32])",R"("cpu_history":[])",R"("cpu_history":[99])",
+                   R"("cpu_history":[true,32])",R"("cpu_history":{})"})
+    assert(!performance(bad));
+  assert(!performance("\"cpu_history\":["
+      "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,32]"));
+  assert(performance(R"("power":"ac","ram_used_mib":11141,"ram_total_mib":16384,"cpu_history":[null,0,100,32])"));
+  assert(monitor.frame.power==AC && monitor.frame.samples==4 && monitor.frame.trend[0]==-1 &&
+         monitor.frame.usedMiB==11141 && monitor.frame.totalMiB==16384);
+  for (char ch:b+"\n") monitor.feed(ch,20);
+  assert(!monitor.frame.samples && !monitor.frame.totalMiB && monitor.frame.power==Unspecified);
   Receiver batches;
   auto withCount=[&](std::string count) {
     auto line=sub(a,"\"active\":2","\"completed\":"+count+",\"active\":2");

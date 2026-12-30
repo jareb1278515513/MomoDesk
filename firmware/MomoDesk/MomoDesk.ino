@@ -109,6 +109,10 @@ void loop() {
       unsigned(f.seq),unsigned(f.active-f.waiting),unsigned(f.waiting),unsigned(strlen(f.project)));
     if (f.completed>=0) Serial.printf(" completed=%u",unsigned(f.completed));
     Serial.print("\n");
+    if (f.page==Performance && !f.demo)
+      Serial.printf("MOMO perf seq=%u cpu=%d ram=%d battery=%d power=%d used=%u total=%u samples=%u\n",
+        unsigned(f.seq),int(f.metrics[0]),int(f.metrics[1]),int(f.metrics[2]),int(f.power),
+        unsigned(f.usedMiB),unsigned(f.totalMiB),unsigned(f.samples));
     report=now;
     frames=0;
   }

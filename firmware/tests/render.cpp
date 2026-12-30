@@ -68,4 +68,31 @@ int main() {
       fwrite(d.pixels,2,240*240,stdout);
     }
   }
+  f=Frame{};
+  f.page=Performance;
+  strcpy(f.clock,"16:30");
+  int8_t trend[]={6,14,16,18,57,72,55,65,24,11,8,0,9,21,23,40,87,92,100,78,66,45,12,8,9,7,5,12,43,38};
+  for (int pet=0;pet<2;pet++) {
+    f.neon=pet;
+    for (int stage=0;stage<3;stage++) {
+      f.state=stage==0?Running:stage==1?Idle:Unknown;
+      f.samples=stage==2?0:30;
+      memcpy(f.trend,trend,sizeof(trend));
+      f.metrics[0]=stage==2?-1:38;
+      f.metrics[1]=stage==2?-1:82;
+      f.metrics[2]=stage==2?-1:stage==0?72:100;
+      f.usedMiB=stage==2?0:13435;
+      f.totalMiB=stage==2?0:16384;
+      f.power=stage==0?Charging:stage==1?AC:Unspecified;
+      d.draw(f,500,0);
+      assert(!d.missing);
+      if (!stage) assert(d.pixels[64*240+155]==rgb(0x69e6b3));
+      fwrite(d.pixels,2,240*240,stdout);
+    }
+  }
+  f.power=OnBattery;
+  d.draw(f,0,0);
+  f.page=Unread;
+  d.draw(f,0,0);
+  assert(!d.missing);
 }

@@ -65,3 +65,22 @@ def test_rollover(samples, monkeypatch):
     assert decode(session.packet(samples[0]))["seq"] == MAX_SEQ
     frame = decode(session.packet(samples[0]))
     assert (frame["sid"], frame["seq"]) == ("bbbbbbbb", 1)
+
+
+def test_monitor_extensions(samples):
+    frame = samples[0]
+    frame["metrics"].update(power="charging", ram_used_mib=12288, ram_total_mib=16384,
+                            cpu_history=[None, 0] + [32]*28)
+    assert decode(encode(frame)) == frame
+
+
+@pytest.mark.parametrize("extra", [
+    {"power": "other"}, {"power": "ac", "battery": None}, {"power": False},
+    {"ram_used_mib": 12}, {"ram_total_mib": 16}, {"ram_used_mib": 17, "ram_total_mib": 16},
+    {"ram_used_mib": 1, "ram_total_mib": 0}, {"ram_used_mib": True, "ram_total_mib": 2},
+    {"cpu_history": []}, {"cpu_history": [32]*31}, {"cpu_history": [True, 32]},
+    {"cpu_history": [101, 32]}, {"cpu_history": [0]}, {"cpu_history": "32"}])
+def test_reject_monitor_extensions(samples, extra):
+    samples[0]["metrics"].update(extra)
+    with pytest.raises(InvalidFrame):
+        encode(samples[0])

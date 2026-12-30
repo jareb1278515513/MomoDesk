@@ -11,7 +11,7 @@ chars = sorted(set(
     "0123456789:+%—-_ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     "演示正在工作本轮完成等待确认意外中断休息一下连接已停止状态未知"
     "请在上处理检查任务暂无进行的正在电脑性能内存电量未读提醒微信邮件信息"
-    "屏幕测试红绿蓝亮度帧率项"
+    "屏幕测试红绿蓝亮度帧率项./充池供应用角标"
 ))
 fonts = {}
 for subset in ("latin", "chinese-simplified"):

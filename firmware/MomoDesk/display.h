@@ -130,7 +130,7 @@ struct Display {
     auto edge=rgb(f.neon?0x060611:0x10101f), mid=rgb(f.neon?0x0c101b:0x1d2038);
     auto accent=rgb(colors[f.state]), white=rgb(0xf7f5ff), muted=rgb(0xd1d4ed);
     for (int y=0;y<240;y++) rect(0,y,240,1,blend(edge,mid,y<134?y*15/134:(240-y)*15/106));
-    const char* pages[]={"Codex","Mac 性能","未读提醒"};
+    const char* pages[]={"Codex","Mac 性能",f.demo?"未读提醒":"应用角标"};
     if (f.page==Codex && f.completed>=0 && (f.active>0 || f.completed>0)) {
       if (f.demo) label("演示",6,20,14,white);
       int x=f.demo?40:12, step=f.demo?45:55;
@@ -162,6 +162,22 @@ struct Display {
         int v=perf?f.metrics[i]:f.apps[i];
         auto color=rgb(bars[i]);
         label(perf?metrics[i]:apps[i],15,y,17,white);
+        if (perf && i==0) {
+          // 每列两秒，新样本靠右。缺测留空，实际 0% 仍画一个像素。
+          for (int j=0;j<f.samples;j++) {
+            int sample=f.trend[j];
+            if (sample<0) continue;
+            int height=1+sample*21/100;
+            rect(68+3*(30-f.samples+j),y+10-height,2,height,
+                 j+1==f.samples?color:blend(mid,color,10));
+          }
+        } else if (perf && i==1 && f.totalMiB) {
+          snprintf(line,sizeof(line),"%.1f/%g GiB",f.usedMiB/1024.,f.totalMiB/1024.);
+          if (measure(line,14)<=108) label(line,111,y,14,muted,1);
+        } else if (perf && i==2 && f.power!=Unspecified) {
+          const char* power[]={"","充电中","已接电","电池供电"};
+          label(power[f.power],111,y,14,muted,1);
+        }
         if (v<0) strcpy(line,"—");
         else if (!perf && v>99) strcpy(line,"99+");
         else snprintf(line,sizeof(line),"%d%s",v,perf?"%":"");

@@ -9,6 +9,7 @@ from .hook import PROJECT
 MAX_BODY = 1024
 MAX_SEQ = 2**32 - 1
 MAX_VALUE = 2**31 - 1
+PAGES = ("codex", "performance", "unread")
 PETS = ("cat", "neon")
 STATES = ("running", "waiting", "failed", "completed", "stopped", "idle", "unknown")
 
@@ -43,7 +44,7 @@ _FIELDS = {
     "clock": _matches("([01][0-9]|2[0-3]):[0-5][0-9]"),
     "mode": ("live", "demo").__contains__,
     "pet": PETS.__contains__,
-    "page": ("codex", "performance", "unread").__contains__,
+    "page": PAGES.__contains__,
     "brightness": _integer(10, 100),
     "task": {
         "state": STATES.__contains__,
@@ -74,6 +75,21 @@ def _project(value, fields):
 
 def validate(value: object) -> dict:
     frame = _project(value, _FIELDS)
+    source, metrics = value["metrics"], frame["metrics"]
+    if "power" in source:
+        power = source["power"]
+        _require(power is None or (metrics["battery"] is not None and
+                                   power in ("charging", "ac", "battery")))
+        metrics["power"] = power
+    if "ram_used_mib" in source or "ram_total_mib" in source:
+        used, total = source.get("ram_used_mib"), source.get("ram_total_mib")
+        _require(metrics["ram"] is not None and _integer(1, 2**24)(total) and _integer(0, total)(used))
+        metrics.update(ram_used_mib=used, ram_total_mib=total)
+    if "cpu_history" in source:
+        history = source["cpu_history"]
+        _require(isinstance(history, list) and 1 <= len(history) <= 30 and
+                 all(_optional(_integer(0, 100))(v) for v in history) and history[-1] == metrics["cpu"])
+        metrics["cpu_history"] = history
     task = frame["task"]
     if "completed" in value["task"]:
         count = value["task"]["completed"]

@@ -68,14 +68,15 @@ def test_warmup_expiry_no_battery_and_denial(monkeypatch):
     now = 0
     monkeypatch.setattr(monitor, "time", SimpleNamespace(time=lambda: now))
     monkeypatch.setattr(monitor.psutil, "cpu_percent", lambda interval: 0 if not now else 37.7)
-    monkeypatch.setattr(monitor.psutil, "virtual_memory", lambda: SimpleNamespace(percent=0))
+    monkeypatch.setattr(monitor.psutil, "virtual_memory", lambda: SimpleNamespace(percent=0, total=2**34, available=2**34))
     monkeypatch.setattr(monitor.psutil, "sensors_battery", lambda: None)
     monkeypatch.setattr(dock, "scan", lambda: dict.fromkeys(dock.TARGETS, "denied"))
     m = monitor.Monitor(badges=True)
     assert [p for p, _ in m.sources.values()] == [2, 2, 30, 10]
     for key, args in m.sources.items():
         m.sample(key, *args)
-    assert m.read().metrics == dict(cpu=None, ram=0, battery=None, power=None)
+    assert m.read().metrics == dict(cpu=None, ram=0, battery=None, power=None,
+                                    ram_used_mib=0, ram_total_mib=16384)
     assert set(m.read().apps.values()) == {None}
     assert "未授权" in m.read().summary()
     now = 2
@@ -84,6 +85,7 @@ def test_warmup_expiry_no_battery_and_denial(monkeypatch):
     m.sample("battery", 30, lambda: (80, "ac"))
     assert m.read().apps == dict(wechat=0, mail=None, messages=109)
     assert m.read().metrics["cpu"] == 38
+    assert m.read().metrics["cpu_history"] == [None, 38]
     m.sample("ram", 2, lambda: 1 / 0)
     assert m.read().metrics["ram"] is None
     now = 6
@@ -109,3 +111,20 @@ def test_blocked_fetch_never_holds_cache_lock():
     finally:
         stop.set()
         release.set()
+
+
+def test_trend_and_ram_consistency(monkeypatch):
+    m = monitor.Monitor()
+    now = 0
+    monkeypatch.setattr(monitor, "time", SimpleNamespace(time=lambda: now))
+    for i in range(32):
+        now += 2
+        m.sample("cpu", 2, lambda: i)
+    monkeypatch.setattr(monitor.psutil, "virtual_memory", lambda: SimpleNamespace(
+        total=16*2**30, available=4*2**30, used=7*2**30, percent=75))
+    m.sample("ram", 2, monitor.memory)
+    reading = m.read()
+    assert reading.metrics["cpu_history"] == list(range(2, 32))
+    assert "12.0/16 GiB" in reading.summary()
+    now += 4
+    assert "cpu_history" not in m.read().metrics and "ram_total_mib" not in m.read().metrics
