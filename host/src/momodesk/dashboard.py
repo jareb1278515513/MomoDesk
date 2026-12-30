@@ -29,11 +29,12 @@ def table(task, rows, *, color=False, limit=None):
     lines = [f"MomoDesk    {running}    {waiting}", "─" * 68]
     if not rows:
         return "\n".join([*lines, LABELS[task.state]])
-    lines.append("  编号      项目          状态      用时      距上次活动  详情")
+    lines.append("  编号    对话   项目          状态      用时      距上次活动  详情")
     for row in rows[:limit]:
         mark = "›" if task.id == row.id else " "
         label = tint(row.state, LABELS[row.state])
-        lines.append(f"{mark} {row.id:<8} {(row.project or '-'):12}  {label}  {duration(row.elapsed_s)}"
+        lines.append(f"{mark} {row.id:<7} {row.conversation or '-':<6} {(row.project or '-'):12}"
+                     f"  {label}  {duration(row.elapsed_s)}"
                      f"  {duration(row.quiet_s)}    {row.detail}".rstrip())
     if limit is not None and len(rows)>limit:
         lines.append(f"还有 {len(rows)-limit} 项，拉高终端窗口可查看更多")
@@ -90,6 +91,8 @@ class Dashboard:
         note = ""
         if recent:
             note = f"\n最近完成  {recent.id}  {recent.project or '-'}  用时 {duration(recent.elapsed_s)}"
+            if recent.conversation:
+                note += f"  对话 {recent.conversation}"
         if self.tty:
             failed = {r.id for r in rows if r.state == "failed"}
             if failed - self.alerted:

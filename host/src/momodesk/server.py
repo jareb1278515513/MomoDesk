@@ -47,14 +47,23 @@ class Metadata:
             raise Unavailable
         return ids
 
-    def status(self, key):
+    def _primary_status(self, key):
         thread = self.call("thread/read", {"threadId": key, "includeTurns": False})["thread"]
         if thread["id"] != key or thread.get("turns"):
             raise Unavailable
         if (thread.get("parentThreadId") or thread.get("agentRole") or
                 thread.get("source") not in ("cli", "exec", "vscode", "appServer")):
             return None
-        status = thread["status"]
+        return thread["status"]
+
+    def primary(self, key):
+        # 桌面主对话可为 notLoaded。只用归属字段判定，绝不恢复或加载对话。
+        return self._primary_status(key) is not None
+
+    def status(self, key):
+        status = self._primary_status(key)
+        if status is None:
+            return None
         if status["type"] == "idle":
             return "idle", set()
         if status["type"] != "active":

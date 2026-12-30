@@ -22,12 +22,20 @@ class Target:
     retire: float | None = None
     missing_since: float | None = None
     degraded: bool = False
+    primary: bool = False
+    latest: bool = False
+    matched: bool = False
 
     def fresh(self):
         self.retire = self.missing_since = None
         self.degraded = False
 
     def sample(self, client):
+        self.latest = False
+        if not self.primary:
+            if not client.primary(self.key):
+                return "excluded", None
+            self.primary = True
         # 只读当前会话最近四个轮次的元数据，绝不按时间相近猜测对应关系。
         data = client.call("thread/turns/list", {
             "threadId": self.key, "itemsView": "notLoaded", "limit": 4, "sortDirection": "desc"
@@ -37,6 +45,7 @@ class Target:
                 raise server.Unavailable
             if hashlib.sha256(row["id"].encode()).hexdigest() != self.start.turn:
                 continue
+            self.latest = i == 0
             state, end = row["status"], row.get("completedAt")
             begin = row.get("startedAt")
             if (state in ("completed", "failed") and type(end) is int
@@ -46,14 +55,18 @@ class Target:
                 return state, end
             if state in ("completed", "failed") and end is not None:
                 return "conflict", None
-            if i > 0 or (state == "interrupted" and end is not None):
+            if i > 0:
+                return "superseded", None
+            if state == "interrupted" and end is not None:
                 return "uncertain", None
             # 未加载的历史可能将进行中的任务标为 interrupted，不能据此判停。
             if i == 0 and state == "inProgress" and self.key in client.loaded():
                 current = client.status(self.key)
                 if current and current[0] == "active" and client.latest(self.key) == (row["id"], state):
                     return "active", current[1]
-            return "pending", None
+            if state in ("inProgress", "interrupted") and end is None:
+                return "pending", None
+            return "incomplete", None
         return "unmatched", None
 
 
@@ -85,7 +98,13 @@ class Verifier:
         if isinstance(item, Target):
             if tag in self.targets:
                 self.targets[tag].fresh()
-            elif len(self.targets) < 64:
+                return
+            if len(self.targets) >= 64:
+                # 持续无法核验的旧候选不能永久占满所有名额。
+                stale = next((k for k, t in self.targets.items() if t.degraded and not t.matched), None)
+                if stale is not None:
+                    self.targets.pop(stale)
+            if len(self.targets) < 64:
                 self.targets[tag] = item
         elif item.kind in ("stopped", "dismiss"):
             self.targets.pop(tag, None)
@@ -98,7 +117,18 @@ class Verifier:
                 target.fresh()
 
     def _update(self, target, reason, value):
-        start = target.start
+        start = replace(target.start, latest=target.latest)
+        if reason in ("pending", "active"):
+            target.matched = True
+        if target.latest and reason in ("pending", "active", "completed", "failed"):
+            # 与状态机同时撤销同对话已被取代的核验查询。
+            for tag, other in list(self.targets.items()):
+                if tag[0] == start.session and other is not target and other.matched:
+                    self.targets.pop(tag)
+        if reason in ("excluded", "superseded"):
+            self.targets.pop((start.session, start.turn), None)
+            self.output.put((replace(start, kind=reason), None))
+            return
         if reason in ("completed", "failed"):
             self.targets.pop((start.session, start.turn), None)
             self.output.put((replace(start, kind=reason), value))
@@ -111,7 +141,7 @@ class Verifier:
             target.reason = reason
             self.output.put((replace(start, kind="check_" + reason), None))
         # 只有连续核验失败才降级。匹配到非终态的长任务没有静默期限。
-        if reason in ("unmatched", "unavailable"):
+        if reason in ("unmatched", "unavailable", "incomplete"):
             now = time.monotonic()
             if target.missing_since is None:
                 target.missing_since = now
@@ -151,6 +181,8 @@ class Verifier:
                     for target in due:
                         if self.stop.is_set():
                             return
+                        if (target.start.session, target.start.turn) not in self.targets:
+                            continue
                         try:
                             result = target.sample(client)
                         except Exception:

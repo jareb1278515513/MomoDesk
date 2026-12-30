@@ -51,6 +51,9 @@ START = Event("start", digest("turn"), session=digest("session"), source="hooks"
 
 
 class Client:
+    def primary(self, key):
+        return key == "session"
+
     def __init__(self, **values):
         self.row = dict(id="turn", status="completed", startedAt=101, completedAt=103,
                         itemsView="notLoaded", items=[])
@@ -66,7 +69,7 @@ class Client:
     ({}, "completed"), (dict(status="failed"), "failed"),
     (dict(status="interrupted", completedAt=None), "pending"),
     (dict(status="interrupted"), "uncertain"), (dict(id="other"), "unmatched"),
-    (dict(completedAt=None), "pending"), (dict(completedAt=99), "conflict"),
+    (dict(completedAt=None), "incomplete"), (dict(completedAt=99), "conflict"),
     (dict(startedAt=10), "completed"), (dict(error={"message": "secret"}), "conflict"),
     (dict(completedAt=True), "conflict"), (dict(completedAt=10**12), "conflict"),
     (dict(startedAt=5, completedAt=50), "conflict"),

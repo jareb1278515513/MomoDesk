@@ -70,7 +70,7 @@ def _reader(queue):
 
 def run(args):
     recover = getattr(args, "recover", False)
-    tasks = Tasks(source=args.source, recover=recover)
+    tasks = Tasks(source=args.source, recover=recover, verify=getattr(args, "verify", False))
     start = time.monotonic()
     deadline = start + args.seconds if args.seconds else float("inf")
     link = Usb(args.port) if args.port else None

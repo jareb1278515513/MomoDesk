@@ -15,7 +15,7 @@ STATES = ("running", "completed", "waiting", "failed", "idle", "offline", "stopp
 NAMES = {value: key for key, value in KINDS.items()}
 OTHER = {"start", "completed", "failed", "lost", "idle", "wait", "resolve", "interrupted",
          "check_pending", "check_unmatched", "check_unavailable", "check_active",
-         "check_degraded", "uncertain"}
+         "check_degraded", "check_incomplete", "uncertain", "excluded", "superseded"}
 
 
 def log(message):

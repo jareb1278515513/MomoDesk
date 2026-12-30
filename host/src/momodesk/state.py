@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 HOLD_MS = {"completed": 120_000, "stopped": 3_000}
 # 桌面问答可能在发出卡片后立即返回，不能把这个回调当成用户已回答。
 QUICK_RETURN_MS = 1_000
+UNKNOWN_ROW_MS = 30_000
 TERMINAL = {"completed", "failed", "stopped", "interrupted"}
 TURN_EVENTS = TERMINAL | {
     "start", "permission", "wait", "resolve", "tool_error", "seen", "Stop", "stop", "uncertain",
@@ -23,6 +24,7 @@ class Event:
     child: bool = False
     age_ms: int = 0
     project: str | None = None
+    latest: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class TaskRow:
     elapsed_s: int | None
     quiet_s: int | None = None
     detail: str = ""
+    conversation: str = ""
 
 
 @dataclass
@@ -61,6 +64,23 @@ class _Turn:
     last_ms: int | None = None
     degraded: bool = False
     resumed: bool = False
+    admitted: bool = True
+    conversation: str = ""
+    hide_at: int | None = None
+
+    def retire(self, now):
+        self.state, self.end = "idle", now
+        self.pending.clear()
+        self.events.clear()
+        self.project = None
+
+    def unknown(self, now, *, temporary):
+        # Stop 后的核验到期仍是同一个未知状态，不打断其他轮次的完成提示。
+        if self.state == "unknown" and self.hide_at is not None:
+            return None
+        self.state = "unknown"
+        self.hide_at = now + UNKNOWN_ROW_MS if temporary else None
+        return self if self.admitted else None
 
     def row(self, now):
         last = self.end if self.end is not None else now
@@ -75,7 +95,8 @@ class _Turn:
             reasons.append("核验中断")
         if self.resumed:
             reasons.append("接续")
-        return TaskRow(f"T{self.number}", self.project, self.state, elapsed, quiet, "+".join(reasons))
+        return TaskRow(f"T{self.number}", self.project, self.state, elapsed, quiet,
+                       "+".join(reasons), self.conversation)
 
     def clear_questions(self):
         for request in list(self.pending):
@@ -94,6 +115,8 @@ class _Turn:
         return True
 
     def rank(self, now: int) -> tuple[int, int, int] | None:
+        if not self.admitted:
+            return None
         match self.state:
             case "waiting":
                 return 0, min(self.pending.values()), self.number
@@ -103,7 +126,7 @@ class _Turn:
                 return 2, self.start if self.start is not None else now, self.number
             case "completed" | "stopped" if now - self.end < HOLD_MS[self.state]:
                 return 3, -self.end, self.number
-            case "unknown":
+            case "unknown" if self.hide_at is None or now < self.hide_at:
                 return 4, 0, self.number
         return None
 
@@ -111,9 +134,12 @@ class _Turn:
 class Tasks:
     """每个实例只接受一个选定来源，避免无法关联的来源重复计数。"""
 
-    def __init__(self, source: str = "demo", *, known_idle: bool = False, recover: bool = False):
+    def __init__(self, source: str = "demo", *, known_idle: bool = False,
+                 recover: bool = False, verify: bool = False):
         self.source = source
         self.recover = recover
+        self.verify = verify and source == "hooks"
+        self.conversations = {}
         # 休息是本机已观察任务的展示状态，不推断其他窗口是否空闲。
         self.can_rest = known_idle
         self.turns: dict[tuple[str, str, str], _Turn] = {}
@@ -135,6 +161,8 @@ class Tasks:
         best = None
         front = None
         for turn in self.turns.values():
+            if not turn.admitted:
+                continue
             active += turn.state in ("running", "waiting")
             waiting += turn.state == "waiting"
             # 结果只在首次产生或连续占据前台时可见，抢占后不补播。
@@ -159,9 +187,8 @@ class Tasks:
     def rows(self):
         """仅公开当前仍需展示的任务，不暴露会话或请求键。"""
         visible = [t for t in self.turns.values() if t is self.front
-                   or t.state in ("running", "waiting")
-                   or (t.state == "failed" and not t.seen)
-                   or (t.state == "unknown" and t.end is None)]
+                   or (t.rank(self.now) is not None and t.state not in HOLD_MS and t.end is None)
+                   or (t.state == "failed" and not t.seen)]
         return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now))]
 
     def recent_completion(self):
@@ -178,10 +205,7 @@ class Tasks:
                 continue
             if turn.rank(self.now) is None or turn.state in HOLD_MS:
                 return None
-            turn.state, turn.end = "idle", self.now
-            turn.pending.clear()
-            turn.events.clear()
-            turn.project = None
+            turn.retire(self.now)
             return Event("dismiss", key, session=session, source=source)
         return None
 
@@ -201,7 +225,8 @@ class Tasks:
                     turn.state, turn.end = "idle", now
             return None
         hook_only = self.source == "hooks" and kind in (
-            "question", "question_end", "attempt", "check_degraded", "check_active"
+            "question", "question_end", "attempt", "check_degraded", "check_active",
+            "check_pending", "excluded", "superseded"
         )
         if not event.turn or (not hook_only and kind not in TURN_EVENTS):
             return None
@@ -213,7 +238,14 @@ class Tasks:
         if key not in self.turns:
             if kind in ("resolve", "seen", "permission", "tool_error", "uncertain"):
                 return None
-            self.turns[key] = _Turn(len(self.turns) + 1)
+            if self.verify and kind not in ("start", "attempt"):
+                return None
+            conversation = ""
+            if self.source == "hooks":
+                conversation = self.conversations.setdefault(
+                    event.session, f"C{len(self.conversations) + 1}")
+            self.turns[key] = _Turn(len(self.turns) + 1, admitted=not self.verify,
+                                    conversation=conversation)
         turn = self.turns[key]
         if not turn.accept(event):
             return None
@@ -226,14 +258,30 @@ class Tasks:
                 return turn
             return None
 
+        if kind in ("excluded", "superseded"):
+            turn.retire(now)
+            return None
+        if self.verify and kind in ("check_pending", "check_active", "completed", "failed"):
+            # 只有精确匹配本会话最新轮次才能替换旧轮次。其他项目或同项目的
+            # 不同会话互不影响，尚未核实的新提交也不能被旧轮次的轮询覆盖。
+            turn.admitted = True
+            if event.latest:
+                for (_, session, _), previous in self.turns.items():
+                    if (session == event.session and previous is not turn
+                            and previous.admitted and previous.end is None):
+                        previous.retire(now)
+        if kind == "check_pending":
+            return None
         if kind == "check_degraded":
+            if not turn.admitted:
+                # 服务慢于 Hook 时仍保留候选的原始状态，待精确命中后再展示。
+                return None
             # 核验通道掉线不等于独立的 Hook 问答已解除。
             for flag in ("waitingOnApproval", "waitingOnUserInput"):
                 turn.pending.pop(flag, None)
             turn.degraded = True
-            if not turn.pending and turn.state != "unknown":
-                turn.state = "unknown"
-                return turn
+            if not turn.pending:
+                return turn.unknown(now, temporary=True)
             return None
         if kind == "check_active":
             if turn.degraded and not turn.pending:
@@ -288,16 +336,17 @@ class Tasks:
                     turn.state = "running"
             case "uncertain":
                 turn.pending.clear()
-                turn.state = "unknown"
-                return turn
+                return turn.unknown(now, temporary=self.source == "hooks")
             case "Stop" | "stop":
                 # Stop 可能继续执行，后续确证仍可更新本轮。
                 if self.source == "hooks":
                     turn.clear_questions()
                 if not turn.pending:
-                    turn.state = "unknown"
-                    return turn
+                    return turn.unknown(now, temporary=self.source == "hooks")
             case "completed" | "failed" | "stopped" | "interrupted":
+                if not turn.admitted:
+                    turn.retire(now)
+                    return None
                 turn.pending.clear()
                 turn.state = "unknown" if kind == "interrupted" else kind
                 if kind in HOLD_MS:
