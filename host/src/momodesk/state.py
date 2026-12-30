@@ -22,6 +22,7 @@ class Event:
     seq: int | None = None
     child: bool = False
     age_ms: int = 0
+    project: str | None = None
 
 
 @dataclass(frozen=True)
@@ -32,11 +33,21 @@ class Task:
     waiting: int = 0
     elapsed_s: int | None = None
     notice: str | None = None
+    project: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskRow:
+    id: str
+    project: str | None
+    state: str
+    elapsed_s: int | None
 
 
 @dataclass
 class _Turn:
     number: int
+    project: str | None = None
     start: int | None = None
     end: int | None = None
     state: str = "unknown"
@@ -45,6 +56,11 @@ class _Turn:
     seq: int = -1
     seen: bool = False
     notice: str | None = None
+
+    def row(self, now):
+        last = self.end if self.end is not None else now
+        elapsed = None if self.start is None else (last - self.start) // 1000
+        return TaskRow(f"T{self.number}", self.project, self.state, elapsed)
 
     def clear_questions(self):
         for request in list(self.pending):
@@ -121,9 +137,16 @@ class Tasks:
         if front is result and front.state in HOLD_MS:
             self.notices += 1
             front.notice = f"N{self.notices}"
-        last = front.end if front.end is not None else now
-        elapsed = None if front.start is None else (last - front.start) // 1000
-        return Task(front.state, f"T{front.number}", active, waiting, elapsed, front.notice)
+        row = front.row(now)
+        return Task(row.state, row.id, active, waiting, row.elapsed_s, front.notice, row.project)
+
+    def rows(self):
+        """仅公开当前仍需展示的任务，不暴露会话或请求键。"""
+        visible = [t for t in self.turns.values() if t is self.front
+                   or t.state in ("running", "waiting")
+                   or (t.state == "failed" and not t.seen)
+                   or (t.state == "unknown" and t.end is None)]
+        return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now))]
 
     def _apply(self, now: int, event: Event) -> _Turn | None:
         kind = event.kind
@@ -174,6 +197,7 @@ class Tasks:
             case "start":
                 if turn.start is None:
                     turn.start = now
+                    turn.project = event.project
                 elif self.source == "hooks":
                     # 同轮 UserPromptSubmit 无调用号，只解除最早一项已发出的异步问答。
                     sent = (k for k in turn.pending if k.startswith("input:sent:"))

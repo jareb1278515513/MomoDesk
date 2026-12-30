@@ -8,7 +8,7 @@ import re
 import socket
 import stat
 
-from .hook import KINDS, endpoint, private
+from .hook import KINDS, PROJECT, endpoint, private
 from .state import Event
 
 
@@ -42,9 +42,17 @@ def receive(sock, register=None):
         row = json.loads(sock.recv(513))
     except (ValueError, RecursionError):
         return None
-    if not isinstance(row, list) or len(row) not in (3, 4) or row[0] not in KINDS.values():
+    if not isinstance(row, list) or len(row) not in (3, 4, 5) or row[0] not in KINDS.values():
         return None
     kind, session, turn = row[:3]
+    project = None
+    if kind == "start" and isinstance(row[-1], dict):
+        extra = row.pop()
+        project = extra.get("project")
+        if len(extra) != 1 or not isinstance(project, str) or not PROJECT.fullmatch(project):
+            return None
+    if len(row) not in (3, 4):
+        return None
     if not all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
                for v in (session, turn)):
         return None
@@ -54,7 +62,7 @@ def receive(sock, register=None):
         # 问答关联号已经在 Hook 中取摘要，绝不能作为会话查询键传给核验器。
         return Event(kind, turn, request=row[3], session=session, source="hooks",
                      event_id=kind + ":" + row[3])
-    event = Event(kind, turn, session=session, source="hooks")
+    event = Event(kind, turn, session=session, source="hooks", project=project)
     if len(row) == 4:
         key = row[3]
         if (register is None or kind != "start" or not isinstance(key, str)

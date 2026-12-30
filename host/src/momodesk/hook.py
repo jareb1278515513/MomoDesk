@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import stat
 import sys
@@ -12,6 +13,32 @@ KINDS = {"UserPromptSubmit": "start", "Stop": "Stop", "Interrupt": "stopped",
          "PreToolUse": "question", "PostToolUse": "question_end"}
 QUESTION_TOOLS = ("request_user_input", "request_user_input_async")
 MAX_INPUT = 1024 * 1024
+PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,11}")
+
+
+def project_alias(cwd, config=None):
+    """在 Hook 内匹配目录边界，只向观察器发送预先设置的简称。"""
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd:
+        return None
+    config = config or Path(__file__).resolve().parents[2] / "projects.local.json"
+    try:
+        if config.exists():
+            if config.is_symlink() or not config.is_file() or config.stat().st_size > 16384:
+                return None
+            rules = json.loads(config.read_bytes())
+        else:
+            rules = {"~/code/ESP32": "ESP32", "~/MyLifeOS": "MyLifeOS"}
+        if not isinstance(rules, dict):
+            return None
+        paths = {}
+        for root, alias in rules.items():
+            if not root.startswith(("/", "~/")) or not isinstance(alias, str) or not PROJECT.fullmatch(alias):
+                return None
+            paths[Path(os.path.normpath(os.path.expanduser(root)))] = alias
+        here = Path(os.path.normpath(cwd))
+        return next((paths[p] for p in (here, *here.parents) if p in paths), None)
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def endpoint():
@@ -46,7 +73,7 @@ def forward(raw, path):
     row = json.loads(raw)
     event = redact(row)
     if event:
-        # 普通入口永远只收摘要。仅显式核验入口可以收到新主轮次的查询键。
+        # 只有显式核验入口能接收原始查询键。项目路径不离开此进程。
         alternate = path.with_suffix(".verify")
         if not path.exists() and alternate.is_socket():
             info = alternate.lstat()
@@ -56,6 +83,10 @@ def forward(raw, path):
             path = alternate
             if event[0] == "start":
                 event.append(row["session_id"])
+        if event[0] == "start":
+            project = project_alias(row.get("cwd"))
+            if project:
+                event.append({"project": project})
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.setblocking(False)
             sock.sendto(json.dumps(event).encode(), str(path))

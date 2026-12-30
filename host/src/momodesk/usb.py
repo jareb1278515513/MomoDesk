@@ -35,6 +35,7 @@ class Usb:
         self.retry = 0
         self.delay = 1
         self.sent = 0
+        self.quiet = False
         self.muted = None
         self.last = None
 
@@ -64,7 +65,8 @@ class Usb:
                 raise OSError
         except OSError:
             self.close()
-            print(f"串口占用、断开或身份不符，{self.delay} 秒后重试", flush=True)
+            if not self.quiet:
+                print(f"串口占用、断开或身份不符，{self.delay} 秒后重试", flush=True)
             self.retry = now + self.delay
             self.delay = min(15, self.delay * 2)
             return
@@ -72,8 +74,9 @@ class Usb:
         self.heartbeat = now + 2
         self.delay = 1
         self.sent += 1
-        print(f"已发送 seq={self.session.seq} {value['pet']} {value['page']} "
-              f"{value['task']['state']} 亮度={value['brightness']}%", flush=True)
+        if not self.quiet:
+            print(f"已发送 seq={self.session.seq} {value['pet']} {value['page']} "
+                  f"{value['task']['state']} 亮度={value['brightness']}%", flush=True)
 
 
 def slideshow(pet, seconds, brightness, page):

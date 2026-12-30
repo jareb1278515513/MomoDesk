@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 
+from .hook import PROJECT
+
 MAX_BODY = 1024
 MAX_SEQ = 2**32 - 1
 MAX_VALUE = 2**31 - 1
@@ -73,6 +75,10 @@ def _project(value, fields):
 def validate(value: object) -> dict:
     frame = _project(value, _FIELDS)
     task = frame["task"]
+    project = value["task"].get("project")
+    if project is not None:
+        _require(task["id"] is not None and isinstance(project, str) and PROJECT.fullmatch(project))
+        task["project"] = project
     state = task["state"]
     _require(task["id"] is not None or state in ("idle", "unknown"))
     _require(task["waiting"] <= task["active"])

@@ -10,6 +10,7 @@ from threading import Event as Signal, Thread
 import time
 
 from . import inbox, server
+from .dashboard import Dashboard
 from .state import Event, Tasks
 from .trace import Trace, log
 from .usb import Usb
@@ -100,6 +101,11 @@ def run(args):
         if trace:
             stack.callback(trace.summary)
         print(f"只读观察 {args.source} · 按 Ctrl+C 退出", flush=True)
+        panel = None
+        if not trace and (args.source == "hooks" or sys.stdout.isatty()):
+            panel = stack.enter_context(Dashboard().screen())
+            if link:
+                link.quiet = True
         event = Event("tick")
         eof = False
         while True:
@@ -114,13 +120,16 @@ def run(args):
                 message = f"{task.state} {task.id or '—'} 活跃={task.active} 等待={task.waiting}"
                 if trace:
                     log(message)
-                else:
+                elif not panel:
                     print(message, flush=True)
                 last = task
             if link:
                 link.send(snapshot(task, args.pet, args.brightness), now)
                 if trace:
                     trace.board(link)
+            if panel:
+                connection = "仅 Mac" if not link else ("串口已发送" if link.port else "串口重连中")
+                panel.update(tasks, task, connection)
             drained = not link or (now - start >= USB_STARTUP_SECONDS and not tasks.next_expiry())
             if now >= deadline or (eof and drained):
                 if trace and link and (not link.port or not trace.matches or trace.mismatches):
