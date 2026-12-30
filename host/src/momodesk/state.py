@@ -148,6 +148,13 @@ class Tasks:
                    or (t.state == "unknown" and t.end is None)]
         return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now))]
 
+    def recent_completion(self):
+        """仅供 Mac 对照，按实际完成时间选取，本身不参与主显示或提醒。"""
+        results = (t for t in self.turns.values() if t.state == "completed"
+                   and self.now - t.end < HOLD_MS["completed"])
+        latest = max(results, key=lambda t: (t.end, t.number), default=None)
+        return latest.row(self.now) if latest and latest is not self.front else None
+
     def _apply(self, now: int, event: Event) -> _Turn | None:
         kind = event.kind
         if kind in ("lost", "idle"):

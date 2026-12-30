@@ -135,3 +135,33 @@ def test_cli_live_hooks_with_isolated_home(tmp_path, monkeypatch):
     assert not worker.is_alive() and "› T2" in updates[-1] and "等待 1" in updates[-1]
     assert "T1" in updates[-1] and "private" not in updates[-1]
     assert not hook.endpoint().exists()
+
+
+@pytest.mark.parametrize("tty", [False, True])
+def test_finished_project_does_not_hide_other_work(tty, capsys):
+    tasks = Tasks("hooks")
+    panel = Dashboard()
+    panel.tty = tty
+
+    def send(ms, name, turn, age=0):
+        event = Event(name, turn, source="hooks", project="ESP32", age_ms=age)
+        task = live.apply(tasks, ms, event)
+        panel.update(tasks, task, "仅 Mac")
+        return task, capsys.readouterr().out
+
+    for n, turn in enumerate("abc"):
+        send(n, "start", turn)
+    task, output = send(5000, "Stop", "a")
+    assert task.id == "T2" and task.active == 2 and "最近完成" not in output
+    task, output = send(6200, "completed", "a", 1200)
+    assert "最近完成  T1  ESP32  用时 00:00:05" in output
+    assert "› T2" in output and "T3" in output
+    assert task.id == "T2" and task.state == "running" and tasks.notices == 0
+    assert tasks.update(124999).active == 2 and tasks.recent_completion().id == "T1"
+    task, output = send(125000, "tick", "a")
+    assert "最近完成" not in output and "› T2" in output
+    assert tasks.recent_completion() is None and tasks.notices == 0
+    send(126000, "completed", "b")
+    task, output = send(127000, "completed", "c")
+    assert task.state == "completed" and task.active == 0 and "最近完成" not in output
+    assert tasks.notices == 1

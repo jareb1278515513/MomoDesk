@@ -53,15 +53,20 @@ class Dashboard:
 
     def update(self, tasks, task, connection):
         rows = tasks.rows()
+        recent = tasks.recent_completion() if task.active else None
+        note = ""
+        if recent:
+            note = f"\n最近完成  {recent.id}  {recent.project or '-'}  用时 {duration(recent.elapsed_s)}"
         if self.tty:
             height = shutil.get_terminal_size().lines
-            table_text = table(task, rows, color="NO_COLOR" not in os.environ, limit=max(1, height-7))
-            display = f"{table_text}\n\n{connection}    Ctrl+C 退出"
+            table_text = table(task, rows, color="NO_COLOR" not in os.environ,
+                               limit=max(1, height-7-int(bool(note))))
+            display = f"{table_text}{note}\n\n{connection}    Ctrl+C 退出"
             if display != self.previous:
                 print("\033[H" + display.replace("\n", "\033[K\n") + "\033[J", end="", flush=True)
             self.previous = display
         else:
-            signature = (task.state, task.id, connection, [(r.id, r.project, r.state) for r in rows])
+            signature = (task.state, task.id, connection, note, [(r.id, r.project, r.state) for r in rows])
             if self.previous != signature:
-                print(table(task, rows), connection, sep="\n", flush=True)
+                print(table(task, rows) + note, connection, sep="\n", flush=True)
             self.previous = signature
