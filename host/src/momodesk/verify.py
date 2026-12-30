@@ -72,7 +72,7 @@ class Verifier:
             pass  # 拥塞时降级为仅观察 Hook，不能拖慢串口心跳。
 
     def observe(self, event):
-        if event.kind not in ("stopped", "Stop", "attempt", "question", "question_end", "permission"):
+        if event.kind not in ("stopped", "dismiss", "Stop", "attempt", "question", "question_end", "permission"):
             return
         try:
             self.input.put_nowait(event)
@@ -87,7 +87,7 @@ class Verifier:
                 self.targets[tag].fresh()
             elif len(self.targets) < 64:
                 self.targets[tag] = item
-        elif item.kind == "stopped":
+        elif item.kind in ("stopped", "dismiss"):
             self.targets.pop(tag, None)
         elif tag in self.targets:
             target = self.targets[tag]

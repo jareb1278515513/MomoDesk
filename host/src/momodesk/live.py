@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import datetime
 import json
+import os
 from queue import Empty, Queue
 import select
 import sys
@@ -96,9 +97,17 @@ def run(args):
         print(f"只读观察 {args.source} · 按 Ctrl+C 退出", flush=True)
         panel = None
         if not trace and (args.source == "hooks" or sys.stdout.isatty()):
-            panel = stack.enter_context(Dashboard().screen())
+            panel = stack.enter_context(Dashboard().screen(controls=args.source == "hooks"))
             if link:
                 link.quiet = True
+        def register(event, key):
+            if not tasks.closed(event):
+                verifier.register(event, key)
+
+        keyboard = panel.keyboard if panel else None
+        inputs = [sock] if args.source == "hooks" else []
+        if keyboard is not None:
+            inputs.append(keyboard)
         event = Event("tick")
         eof = False
         while True:
@@ -133,8 +142,15 @@ def run(args):
                 checked = verifier.poll() if verifier else None
                 if checked:
                     event = checked
-                elif select.select([sock], [], [], 0.1)[0]:
-                    event = inbox.receive(sock, verifier.register if verifier else None) or event
+                else:
+                    ready = select.select(inputs, [], [], 0.1)[0]
+                    if keyboard in ready:
+                        key = os.read(keyboard, 1)
+                        if not key:
+                            return 0
+                        event = panel.keypress(key, tasks) or event
+                    elif sock in ready:
+                        event = inbox.receive(sock, register if verifier else None) or event
                     if verifier:
                         verifier.observe(event)
             else:

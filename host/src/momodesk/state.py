@@ -167,6 +167,24 @@ class Tasks:
         latest = max(results, key=lambda t: (t.end, t.number), default=None)
         return latest.row(self.now) if latest and latest is not self.front else None
 
+    def dismiss(self, number: str) -> Event | None:
+        """仅移除本次观察中的指定行。保留编号和结束标记，拒绝迟到消息。"""
+        for (source, session, key), turn in self.turns.items():
+            if f"T{turn.number}" != number:
+                continue
+            if turn.rank(self.now) is None or turn.state in HOLD_MS:
+                return None
+            turn.state, turn.end = "idle", self.now
+            turn.pending.clear()
+            turn.events.clear()
+            turn.project = None
+            return Event("dismiss", key, session=session, source=source)
+        return None
+
+    def closed(self, event: Event) -> bool:
+        turn = self.turns.get((event.source, event.session, event.turn))
+        return turn is not None and turn.end is not None
+
     def _apply(self, now: int, event: Event) -> _Turn | None:
         kind = event.kind
         if kind in ("lost", "idle"):
