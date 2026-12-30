@@ -81,18 +81,31 @@ struct Display {
       }
     }
   }
-  void count(int x,uint32_t value,uint16_t color) {
+  void count(int x,uint32_t value,uint16_t color,int icon=-1) {
     char text[5];
     if (value>99) strcpy(text,"99+");
     else snprintf(text,sizeof(text),"%u",unsigned(value));
-    rect(x,18,8,4,color);
-    rect(x+2,16,4,8,color);
-    rect(x+1,17,6,6,color);
-    label(text,x+12,20,14,color);
+    if (icon<0) {
+      rect(x,18,8,4,color);
+      rect(x+2,16,4,8,color);
+      rect(x+1,17,6,6,color);
+    } else {
+      // 6 × 7 像素图标，三角、问号、对勾也能在不辨颜色时区分。
+      static const uint8_t shapes[][7]={
+        {32,48,60,63,60,48,32},
+        {30,51,3,6,12,0,12},
+        {0,1,3,38,60,24,0}
+      };
+      for (int y=0;y<7;y++) for (int i=0;i<6;i++)
+        if (shapes[icon][y] & (32>>i)) rect(x+2*i,13+2*y,2,2,color);
+    }
+    label(text,x+(icon<0?12:15),20,14,color);
   }
   void subtitle(const Frame& f,uint32_t age,char (&line)[48]) {
     if (f.state==Idle) strcpy(line,"暂无进行中的任务");
     else if (f.state==Offline || f.state==Connecting) strcpy(line,"正在等待 Mac");
+    else if (f.state==Completed && f.completed>0)
+      snprintf(line,sizeof(line),"已完成 %u 项",unsigned(f.completed));
     else if (!*f.id) strcpy(line,"—");
     else {
       char suffix[32]={};
@@ -118,7 +131,13 @@ struct Display {
     auto accent=rgb(colors[f.state]), white=rgb(0xf7f5ff), muted=rgb(0xd1d4ed);
     for (int y=0;y<240;y++) rect(0,y,240,1,blend(edge,mid,y<134?y*15/134:(240-y)*15/106));
     const char* pages[]={"Codex","Mac 性能","未读提醒"};
-    if (f.page==Codex && f.active>0) {
+    if (f.page==Codex && f.completed>=0 && (f.active>0 || f.completed>0)) {
+      if (f.demo) label("演示",6,20,14,white);
+      int x=f.demo?40:12, step=f.demo?45:55;
+      count(x,f.active-f.waiting,rgb(colors[Running]),0);
+      count(x+step,f.waiting,rgb(colors[Waiting]),1);
+      count(x+2*step,f.completed,rgb(0x52dcff),2);
+    } else if (f.page==Codex && f.active>0) {
       label(f.demo?"演示":"Codex",12,20,17,white);
       count(77,f.active-f.waiting,rgb(colors[Running]));
       count(128,f.waiting,rgb(colors[Waiting]));

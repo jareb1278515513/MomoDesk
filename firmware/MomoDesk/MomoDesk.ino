@@ -105,8 +105,10 @@ void loop() {
     Serial.printf("MOMO seq=%u state=%d pet=%d page=%d bl=%d plays=%u fps10=%u psram=%u missing=%d\n",
       unsigned(f.seq),int(f.state),int(f.neon),int(f.page),level,unsigned(receiver.plays),
       unsigned(frames*10000/(now-report)),unsigned(ESP.getPsramSize()),int(screen->missing));
-    Serial.printf("MOMO tasks seq=%u running=%u waiting=%u aliasLen=%u\n",
+    Serial.printf("MOMO tasks seq=%u running=%u waiting=%u aliasLen=%u",
       unsigned(f.seq),unsigned(f.active-f.waiting),unsigned(f.waiting),unsigned(strlen(f.project)));
+    if (f.completed>=0) Serial.printf(" completed=%u",unsigned(f.completed));
+    Serial.print("\n");
     report=now;
     frames=0;
   }

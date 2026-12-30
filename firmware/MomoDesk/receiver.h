@@ -13,6 +13,7 @@ struct Frame {
   bool neon = false, demo = false;
   uint8_t brightness = 40;
   uint32_t seq = 0, active = 0, waiting = 0;
+  int32_t completed = -1; // 旧版 v1 快照没有批次统计。
   char project[13] = {};
   int32_t elapsed = -1;
   int32_t metrics[3] = {-1,-1,-1}, apps[3] = {-1,-1,-1};
@@ -117,6 +118,10 @@ inline bool parse(char* s, size_t n, Frame& f) {
       !optional(t,"elapsed_s",f.elapsed,INT32_MAX)) return false;
   f.active=t["active"];
   f.waiting=t["waiting"];
+  if (t.containsKey("completed")) {
+    if (!number(t["completed"],65535)) return false;
+    f.completed=t["completed"];
+  }
   if (!t["project"].isNull()) {
     const char* name=t["project"];
     if (!name || !*name || strlen(name)>=sizeof(f.project) ||

@@ -19,6 +19,20 @@ int main() {
   auto c=sub(b,"18,","19,");
   assert(send("bad\n"+a+"\r",0)==1 && r.frame.state==Waiting);
   assert(r.frame.active==2 && r.frame.waiting==1 && !*r.frame.project);
+  assert(r.frame.completed==-1);
+  Receiver batches;
+  auto withCount=[&](std::string count) {
+    auto line=sub(a,"\"active\":2","\"completed\":"+count+",\"active\":2");
+    bool ok=false;
+    for(char ch:line+"\n") ok=batches.feed(ch,10);
+    return ok;
+  };
+  for (auto bad : {"true","null","-1","65536","2.5","\"2\"","[]"})
+    assert(!withCount(bad));
+  assert(withCount("65535") && batches.frame.completed==65535);
+  assert(batches.frame.state==Waiting && batches.frame.waiting==1 && !batches.plays);
+  for (char ch:b+"\n") batches.feed(ch,20);
+  assert(batches.frame.completed==-1 && batches.plays==1);
   Receiver projects;
   auto withName=[&](std::string name) {
     auto line=sub(a,"\"active\":2","\"project\":"+name+",\"active\":3");

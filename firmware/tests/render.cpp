@@ -46,4 +46,26 @@ int main() {
   d.draw(f,500,0);
   assert(!d.missing);
   fwrite(d.pixels,2,240*240,stdout);
+  assert(130+15+d.measure("99+",14)<227-d.measure("23:59",17));
+  for(int pet=0;pet<2;pet++) {
+    f.neon=pet;
+    strcpy(f.id,"T2"); strcpy(f.project,"MyLifeOS");
+    for(int stage=0;stage<4;stage++) {
+      f.state=stage==0?Running:stage==2?Completed:Waiting;
+      f.demo=stage==3;
+      f.active=stage==2?0:stage==3?65535:3;
+      f.waiting=stage==1?1:stage==3?30000:0;
+      f.completed=stage==2?5:stage==3?65535:2;
+      d.subtitle(f,0,text);
+      if(f.state==Waiting) assert(!strcmp(text,"T2  MyLifeOS"));
+      if(f.state==Completed) assert(!strcmp(text,"已完成 5 项"));
+      d.draw(f,500,0);
+      int x=f.demo?40:12, step=f.demo?45:55;
+      assert(d.pixels[19*240+x]==rgb(colors[Running]));
+      assert(d.pixels[13*240+x+step+4]==rgb(colors[Waiting]));
+      assert(d.pixels[21*240+x+2*step+4]==rgb(0x52dcff));
+      assert(!d.missing);
+      fwrite(d.pixels,2,240*240,stdout);
+    }
+  }
 }
