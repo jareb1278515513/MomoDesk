@@ -2,16 +2,56 @@
 
 import argparse
 import json
+import os
 import platform
 import sys
+import tempfile
 from contextlib import nullcontext
 from importlib.metadata import version
+from pathlib import Path
 
 from .demo import Demo, describe
 from .device import VirtualDevice
 from .protocol import PETS
 from .replay import events, scenario
 from .transport import serial
+
+
+def _project(args):
+    from . import hook
+
+    config = hook.CONFIG
+    root = os.path.abspath(os.path.expanduser(args.directory))
+    try:
+        rules = hook.project_rules(config)
+        if args.alias is not None or args.remove:
+            if args.alias is not None and not hook.PROJECT.fullmatch(args.alias):
+                print("简称须为 1 到 12 位英文、数字、减号或下划线，以英文或数字开头", file=sys.stderr)
+                return 2
+            if args.alias is not None and not os.path.isdir(root):
+                print("请指定已有项目目录", file=sys.stderr)
+                return 2
+            matches = [k for k in rules if str(hook.project_root(k)) == root]
+            if args.remove and not matches:
+                print("该目录没有单独的映射", file=sys.stderr)
+                return 1
+            for key in matches:
+                del rules[key]
+            if args.alias is not None:
+                rules[matches[0] if matches else root] = args.alias
+            raw = (json.dumps(rules, indent=2, ensure_ascii=False) + "\n").encode()
+            if len(raw) > hook.MAX_CONFIG:
+                raise ValueError
+            with tempfile.TemporaryDirectory(dir=config.parent) as folder:
+                temp = Path(folder) / "projects.local.json"
+                temp.write_bytes(raw)
+                temp.chmod(0o600)
+                temp.replace(config)
+        print("当前匹配", hook.project_alias(root, config) or "—")
+        return 0
+    except (ValueError, OSError, RecursionError):
+        print("无法处理项目映射，请检查本地配置格式、大小或权限", file=sys.stderr)
+        return 1
 
 
 def _demo(args):
@@ -42,6 +82,11 @@ def main(argv=None) -> int:
     demo.add_argument("--pet", choices=PETS, default="cat", help="初始形象")
     demo.add_argument("--replay", metavar="FILE", help="合成事件 JSONL 文件，- 代表标准输入")
     commands.add_parser("ports", help="仅列出微雪串口候选，不打开设备")
+    project = commands.add_parser("project", help="查看或设置本机项目简称")
+    project.add_argument("directory", nargs="?", default=".")
+    action = project.add_mutually_exclusive_group()
+    action.add_argument("--set", dest="alias", help="添加或替换该目录的简称")
+    action.add_argument("--remove", action="store_true", help="移除该目录的映射")
     multi = commands.add_parser("multi", help="演示三个并发任务及两次等待，持续 32 秒")
     multi.add_argument("--port", help="指定开发板时同时核对板端回报")
     multi.add_argument("--pet", choices=PETS, default="cat")
@@ -67,6 +112,8 @@ def main(argv=None) -> int:
         live.add_argument("--recover", action="store_true",
                           help="搭配 --verify，允许模型请求携带本机会话 ID 以接续正在执行的主轮次")
     args = parser.parse_args(argv)
+    if args.command == "project":
+        return _project(args)
     if args.command == "multi":
         from .multi import run
         try:

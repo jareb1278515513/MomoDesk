@@ -14,27 +14,38 @@ KINDS = {"UserPromptSubmit": "start", "Stop": "Stop", "Interrupt": "stopped",
 QUESTION_TOOLS = ("request_user_input", "request_user_input_async")
 MAX_INPUT = 1024 * 1024
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,11}")
+CONFIG = Path(__file__).resolve().parents[2] / "projects.local.json"
+MAX_CONFIG = 16384
+
+
+def project_root(root):
+    return Path(os.path.normpath(os.path.expanduser(root)))
+
+
+def project_rules(config):
+    if config.is_symlink():
+        raise ValueError
+    if not config.exists():
+        return {"~/code/ESP32": "ESP32", "~/MyLifeOS": "MyLifeOS"}
+    if not config.is_file() or config.stat().st_size > MAX_CONFIG:
+        raise ValueError
+    rules = json.loads(config.read_bytes())
+    if not isinstance(rules, dict):
+        raise ValueError
+    for root, alias in rules.items():
+        if (not root.startswith(("/", "~/")) or "\0" in root
+                or not isinstance(alias, str) or not PROJECT.fullmatch(alias)):
+            raise ValueError
+    return rules
 
 
 def project_alias(cwd, config=None):
     """在 Hook 内匹配目录边界，只向观察器发送预先设置的简称。"""
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd:
         return None
-    config = config or Path(__file__).resolve().parents[2] / "projects.local.json"
     try:
-        if config.exists():
-            if config.is_symlink() or not config.is_file() or config.stat().st_size > 16384:
-                return None
-            rules = json.loads(config.read_bytes())
-        else:
-            rules = {"~/code/ESP32": "ESP32", "~/MyLifeOS": "MyLifeOS"}
-        if not isinstance(rules, dict):
-            return None
-        paths = {}
-        for root, alias in rules.items():
-            if not root.startswith(("/", "~/")) or not isinstance(alias, str) or not PROJECT.fullmatch(alias):
-                return None
-            paths[Path(os.path.normpath(os.path.expanduser(root)))] = alias
+        rules = project_rules(config or CONFIG)
+        paths = {project_root(root): alias for root, alias in rules.items()}
         here = Path(os.path.normpath(cwd))
         return next((paths[p] for p in (here, *here.parents) if p in paths), None)
     except (OSError, ValueError, RecursionError):

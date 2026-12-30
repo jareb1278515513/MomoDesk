@@ -165,3 +165,47 @@ def test_finished_project_does_not_hide_other_work(tty, capsys):
     task, output = send(127000, "completed", "c")
     assert task.state == "completed" and task.active == 0 and "最近完成" not in output
     assert tasks.notices == 1
+
+
+def test_manage_aliases_locally(tmp_path, monkeypatch, capsys):
+    from momodesk.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    local = tmp_path / "projects.local.json"
+    monkeypatch.setattr(hook, "CONFIG", local)
+    child = Path("code/ESP32/子项目")
+    child.mkdir(parents=True)
+    assert main(["project", str(child)]) == 0 and not local.exists()
+    assert "ESP32" in capsys.readouterr().out
+    assert main(["project", str(child), "--set", "Sub"]) == 0
+    assert "Sub" in capsys.readouterr().out
+    assert local.stat().st_mode & 0o777 == 0o600
+    assert main(["project", str(child), "--set", "Updated"]) == 0
+    assert hook.project_alias(str(child.absolute() / "tests")) == "Updated"
+    assert main(["project", str(child), "--remove"]) == 0
+    assert hook.project_alias(str(child.absolute())) == "ESP32"
+    assert main(["project", str(child), "--remove"]) == 1
+    assert main(["project", "code/ESP32", "--set", "MomoDesk"]) == 0
+    assert json.loads(local.read_bytes()) == {"~/code/ESP32": "MomoDesk", "~/MyLifeOS": "MyLifeOS"}
+    assert str(tmp_path) not in capsys.readouterr().out
+
+
+def test_alias_bad_inputs_leave_original_config(tmp_path, monkeypatch):
+    from momodesk.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    local = tmp_path / "projects.local.json"
+    monkeypatch.setattr(hook, "CONFIG", local)
+    for initial in (b"invalid", b"[]", b" " * 16385):
+        local.write_bytes(initial)
+        assert main(["project", "--set", "Test"]) == 1 and local.read_bytes() == initial
+    local.write_bytes(b"{}")
+    assert main(["project", "--set", "with space"]) == 2
+    assert main(["project", "missing", "--set", "Test"]) == 2
+    assert local.read_bytes() == b"{}"
+    link = tmp_path / "link"
+    link.symlink_to(local)
+    monkeypatch.setattr(hook, "CONFIG", link)
+    assert main(["project", "--set", "Test"]) == 1 and link.is_symlink()
+    assert local.read_bytes() == b"{}"
