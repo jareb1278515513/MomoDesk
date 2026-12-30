@@ -40,16 +40,19 @@ struct Display {
     missing=true;
     return nullptr;
   }
-  void label(const char* text,int x,int cy,int size,uint16_t color,int align=0) {
+  int measure(const char* text,int size) {
     int width=0;
     const char* p=text;
     while (*p) {
       const Glyph* g=next(p,size);
       if (g) width+=g->width;
     }
-    x-=width*align/2;
+    return width;
+  }
+  void label(const char* text,int x,int cy,int size,uint16_t color,int align=0) {
+    x-=measure(text,size)*align/2;
     int y=cy-(size+4)/2;
-    for (p=text;*p;) {
+    for (const char* p=text;*p;) {
       const Glyph* g=next(p,size);
       if (!g) continue;
       int n=0;
@@ -78,35 +81,59 @@ struct Display {
       }
     }
   }
+  void count(int x,uint32_t value,uint16_t color) {
+    char text[5];
+    if (value>99) strcpy(text,"99+");
+    else snprintf(text,sizeof(text),"%u",unsigned(value));
+    rect(x,18,8,4,color);
+    rect(x+2,16,4,8,color);
+    rect(x+1,17,6,6,color);
+    label(text,x+12,20,14,color);
+  }
+  void subtitle(const Frame& f,uint32_t age,char (&line)[48]) {
+    if (f.state==Idle) strcpy(line,"暂无进行中的任务");
+    else if (f.state==Offline || f.state==Connecting) strcpy(line,"正在等待 Mac");
+    else if (!*f.id) strcpy(line,"—");
+    else {
+      char suffix[32]={};
+      if (f.state==Waiting || f.state==Failed) {
+        if (!*f.project) strcpy(suffix,f.state==Waiting?"  请在 Mac 上处理":"  请检查任务");
+      } else if (f.state!=Unknown && f.elapsed>=0) {
+        uint32_t s=f.elapsed+(f.state==Running?age/1000:0);
+        if (s>=360000) strcpy(suffix,"  99h+");
+        else snprintf(suffix,sizeof(suffix),"  %02u:%02u:%02u",
+                      unsigned(s/3600),unsigned(s/60%60),unsigned(s%60));
+      }
+      char name[sizeof(f.project)];
+      strcpy(name,f.project);
+      for (;;) {
+        snprintf(line,sizeof(line),"%s%s%s%s",f.id,*name?"  ":"",name,suffix);
+        if (measure(line,14)<=216 || !*name) break;
+        name[strlen(name)-1]=0;
+      }
+    }
+  }
   void draw(const Frame& f,uint32_t ms,uint32_t age) {
     auto edge=rgb(f.neon?0x060611:0x10101f), mid=rgb(f.neon?0x0c101b:0x1d2038);
     auto accent=rgb(colors[f.state]), white=rgb(0xf7f5ff), muted=rgb(0xd1d4ed);
     for (int y=0;y<240;y++) rect(0,y,240,1,blend(edge,mid,y<134?y*15/134:(240-y)*15/106));
     const char* pages[]={"Codex","Mac 性能","未读提醒"};
-    rect(12,16,7,8,accent);
-    label(pages[f.page],25,20,17,white);
-    if (f.demo) label("演示",135,20,14,accent,1);
+    if (f.page==Codex && f.active>0) {
+      label(f.demo?"演示":"Codex",12,20,17,white);
+      count(77,f.active-f.waiting,rgb(colors[Running]));
+      count(128,f.waiting,rgb(colors[Waiting]));
+    } else {
+      rect(12,16,7,8,accent);
+      label(pages[f.page],25,20,17,white);
+      if (f.demo) label("演示",135,20,14,accent,1);
+    }
     label(f.clock,227,20,17,muted,2);
     char line[48];
     if (f.page==Codex) {
       pet(f,ms);
       label(titles[f.state],120,190,23,accent,1);
-      if (f.state==Waiting) strcpy(line,"请在 Mac 上处理");
-      else if (f.state==Failed) strcpy(line,"请检查任务");
-      else if (f.state==Idle) strcpy(line,"暂无进行中的任务");
-      else if (f.state==Offline || f.state==Connecting) strcpy(line,"正在等待 Mac");
-      else if (f.state==Unknown || f.elapsed<0) strcpy(line,"—");
-      else {
-        uint32_t s=f.elapsed+(f.state==Running?age/1000:0);
-        if (s>=360000) strcpy(line,"99h+");
-        else snprintf(line,sizeof(line),"%s  %02u:%02u:%02u",f.id,
-                      unsigned(s/3600),unsigned(s/60%60),unsigned(s%60));
-      }
+      subtitle(f,age,line);
       label(line,120,219,14,muted,1);
-      if (f.active>1) {
-        snprintf(line,sizeof(line),"%u",unsigned(f.active));
-        label(line,100,20,14,accent,1);
-      }
     } else {
       const char* metrics[]={"CPU","内存","电量"}, *apps[]={"微信","邮件","信息"};
       const uint32_t bars[]={0x69e6b3,0xafa2ff,0x7cc6ff};

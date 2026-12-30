@@ -18,6 +18,22 @@ int main() {
   };
   auto c=sub(b,"18,","19,");
   assert(send("bad\n"+a+"\r",0)==1 && r.frame.state==Waiting);
+  assert(r.frame.active==2 && r.frame.waiting==1 && !*r.frame.project);
+  Receiver projects;
+  auto withName=[&](std::string name) {
+    auto line=sub(a,"\"active\":2","\"project\":"+name+",\"active\":3");
+    bool ok=false;
+    for(char ch:line+"\n") ok=projects.feed(ch,10);
+    return ok;
+  };
+  for (auto bad : {"true","1","[]","\"\"","\"/tmp/home\"","\"_bad\"",
+                   "\"private file\"","\"1234567890123\"","\"中文\""})
+    assert(!withName(bad));
+  assert(withName("\"MyLifeOS\""));
+  assert(projects.frame.active==3 && projects.frame.waiting==1 &&
+         !strcmp(projects.frame.project,"MyLifeOS"));
+  for(char ch:b+"\n") projects.feed(ch,20);
+  assert(!*projects.frame.project && projects.frame.waiting==0);
   for (auto bad : {sub(b,"70,","9,"),sub(b,"70,","101,"),sub(b,"70,","70.0,"),
                    sub(b,"70,","true,"),sub(b,"70,","\"70\","),sub(b,"70,","-1,"),
                    sub(b,"\"v\":1","\"v\":2"),sub(b,"{","{\"v\":1,"),

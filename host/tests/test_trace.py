@@ -48,3 +48,19 @@ def test_fragmented_reports_reconnect_and_mismatch(capsys):
     trace.board(link)
     assert trace.matches == trace.mismatches == 1
     assert "private" not in capsys.readouterr().out
+
+
+def test_board_task_details_strict_counts_without_name(capsys):
+    data = b"MOMO tasks seq=1 running=2 waiting=1 aliasLen=8\r\n"
+    chunks = iter([data[:15], data[15:], data.replace(b"running=2", b"running=1"),
+                   data.replace(b"Len=8", b"Len=6"), data.replace(b"seq=1", b"seq=2")])
+    link = SimpleNamespace(port=SimpleNamespace(read=lambda _: next(chunks)),
+                           session=SimpleNamespace(seq=1),
+                           last=dict(task=dict(state="waiting", active=3, waiting=1, project="MyLifeOS"),
+                                     pet="cat", brightness=60))
+    trace = Trace()
+    for _ in range(5):
+        trace.board(link)
+    assert trace.task_matches == 1 and trace.mismatches == 2
+    out = capsys.readouterr().out
+    assert "运行=2 等待=1" in out and "MyLifeOS" not in out

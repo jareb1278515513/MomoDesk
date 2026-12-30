@@ -12,7 +12,8 @@ struct Frame {
   Page page = Codex;
   bool neon = false, demo = false;
   uint8_t brightness = 40;
-  uint32_t seq = 0, active = 0;
+  uint32_t seq = 0, active = 0, waiting = 0;
+  char project[13] = {};
   int32_t elapsed = -1;
   int32_t metrics[3] = {-1,-1,-1}, apps[3] = {-1,-1,-1};
   char sid[9] = {}, notice[12] = {}, clock[6] = "--:--", id[8] = {};
@@ -115,6 +116,14 @@ inline bool parse(char* s, size_t n, Frame& f) {
       (t["waiting"]!=0)!=(f.state==Waiting) ||
       !optional(t,"elapsed_s",f.elapsed,INT32_MAX)) return false;
   f.active=t["active"];
+  f.waiting=t["waiting"];
+  if (!t["project"].isNull()) {
+    const char* name=t["project"];
+    if (!name || !*name || strlen(name)>=sizeof(f.project) ||
+        strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=strlen(name) ||
+        *name=='-' || *name=='_' || t["id"].isNull()) return false;
+    strcpy(f.project,name);
+  }
   if (!t.containsKey("id") || !t.containsKey("notice")) return false;
   if (t["id"].isNull()) {
     if (f.state!=Idle && f.state!=Unknown) return false;

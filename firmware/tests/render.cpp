@@ -23,4 +23,27 @@ int main() {
       }
     }
   }
+  f.page=Codex; f.active=3; f.waiting=1; f.state=Waiting; f.demo=false;
+  strcpy(f.project,"MyLifeOS");
+  char text[48];
+  d.subtitle(f,0,text);
+  assert(!strcmp(text,"T2  MyLifeOS"));
+  for (int pet=0;pet<2;pet++) {
+    f.neon=pet;
+    d.draw(f,500,0);
+    assert(d.pixels[20*240+80]==rgb(colors[Running]));
+    assert(d.pixels[20*240+131]==rgb(colors[Waiting]));
+    fwrite(d.pixels,2,240*240,stdout);
+  }
+  f.state=Running; f.waiting=0;
+  strcpy(f.id,"T1"); strcpy(f.project,"ESP32");
+  d.draw(f,500,0);
+  fwrite(d.pixels,2,240*240,stdout);
+  strcpy(f.id,"T999999"); strcpy(f.project,"WWWWWWWWWWWW");
+  f.active=65535;
+  d.subtitle(f,0,text);
+  assert(d.measure(text,14)<=216 && strstr(text,"00:01:03"));
+  d.draw(f,500,0);
+  assert(!d.missing);
+  fwrite(d.pixels,2,240*240,stdout);
 }

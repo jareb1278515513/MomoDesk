@@ -9,6 +9,7 @@ REPORT = re.compile(
     rb"MOMO seq=(\d{1,10}) state=([0-8]) pet=([01]) page=([012]) bl=(\d{1,3}) "
     rb"plays=(\d{1,10}) fps10=(\d{1,6}) psram=(\d{1,10}) missing=([01])"
 )
+TASK_REPORT = re.compile(rb"MOMO tasks seq=(\d{1,10}) running=(\d{1,5}) waiting=(\d{1,5}) aliasLen=(\d{1,2})")
 STATES = ("running", "completed", "waiting", "failed", "idle", "offline", "stopped",
           "unknown", "connecting")
 NAMES = {value: key for key, value in KINDS.items()}
@@ -21,12 +22,15 @@ def log(message):
 
 
 class Trace:
-    def __init__(self):
+    def __init__(self, *, quiet=False):
+        self.quiet = quiet
         self.events = Counter()
         self.buffer = bytearray()
         self.session = None
         self.frames = deque(maxlen=32)
         self.matches = self.mismatches = 0
+        self.task_matches = 0
+        self.last_counts = None
         self.last_report = None
 
     def record(self, tasks, event, task):
@@ -51,10 +55,14 @@ class Trace:
             self.frames.clear()
             self.buffer.clear()
             self.last_report = None
+            self.last_counts = None
         if not self.frames or self.frames[-1][0] != self.session.seq:
             value = link.last
-            self.frames.append((self.session.seq, value["task"]["state"],
-                                int(value["pet"] == "neon"), 0, value["brightness"]))
+            task = value["task"]
+            waiting = task.get("waiting", 0)
+            counts = (task.get("active", 0)-waiting, waiting, len(task.get("project") or ""))
+            self.frames.append((self.session.seq, task["state"], int(value["pet"] == "neon"),
+                                0, value["brightness"], counts))
         try:
             self.buffer.extend(link.port.read(512))
         except OSError:
@@ -63,23 +71,38 @@ class Trace:
             return
         while b"\n" in self.buffer:
             line, _, self.buffer = self.buffer.partition(b"\n")
-            report = REPORT.fullmatch(line.removesuffix(b"\r"))
+            line = line.removesuffix(b"\r")
+            details = TASK_REPORT.fullmatch(line)
+            if details:
+                seq, running, waiting, length = map(int, details.groups())
+                expected = next((row for row in self.frames if row[0] == seq), None)
+                if expected:
+                    counts = (running, waiting, length)
+                    ok = expected[-1] == counts
+                    self.task_matches += int(ok)
+                    self.mismatches += int(not ok)
+                    if not self.quiet and (not ok or counts != self.last_counts):
+                        log(f"板端任务{'匹配' if ok else '不符'} 运行={running} 等待={waiting} 简称长度={length}")
+                    self.last_counts = counts
+                continue
+            report = REPORT.fullmatch(line)
             if not report:
                 continue
             seq, state, pet, page, level, plays, _, _, missing = map(int, report.groups())
             expected = next((row for row in self.frames if row[0] == seq), None)
             if not expected:
                 continue
-            ok = expected == (seq, STATES[state], pet, page, level) and not missing
+            ok = expected[:-1] == (seq, STATES[state], pet, page, level) and not missing
             self.matches += int(ok)
             self.mismatches += int(not ok)
             signature = (state, pet, plays, ok)
             if signature != self.last_report:
-                log(f"板端{'匹配' if ok else '不符'} seq={seq} {STATES[state]} 累计提醒={plays}")
+                if not self.quiet:
+                    log(f"板端{'匹配' if ok else '不符'} seq={seq} {STATES[state]} 累计提醒={plays}")
                 self.last_report = signature
         if len(self.buffer) > 256:
             self.buffer.clear()
 
     def summary(self):
         counts = " ".join(f"{name}={count}" for name, count in self.events.items())
-        log(f"统计 {counts or '无事件'} · 板端匹配={self.matches} 不符={self.mismatches}")
+        log(f"统计 {counts or '无事件'} · 板端匹配={self.matches} 任务统计匹配={self.task_matches} 不符={self.mismatches}")
