@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "默默桌宠 Mac 助手"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "psutil==7.2.2",
+    "pyobjc-framework-applicationservices>=13.1 ; sys_platform == 'darwin'",
     "pyserial==3.5",
     "websockets==15.0.1",
 ]

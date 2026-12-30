@@ -76,6 +76,8 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="检查本地运行环境")
     doctor.add_argument("--codex", action="store_true", help="只读检查现有 App Server")
+    badges = commands.add_parser("badges", help="只读检查三个应用的 Dock 角标，不连接设备")
+    badges.add_argument("--seconds", type=int, default=0, help="持续核对时间，每 10 秒一次")
     commands.add_parser("scenario", help="向标准输出生成合成事件 JSONL")
     demo = commands.add_parser("demo", help="快速回放至虚拟设备")
     demo.add_argument("--transport", choices=("memory", "pty"), default="memory")
@@ -112,6 +114,14 @@ def main(argv=None) -> int:
         live.add_argument("--recover", action="store_true",
                           help="搭配 --verify，允许模型请求携带本机会话 ID 以接续正在执行的主轮次")
     args = parser.parse_args(argv)
+    if args.command == "badges":
+        from .dock import watch
+        if args.seconds < 0:
+            parser.error("秒数不能为负数")
+        try:
+            return watch(args.seconds)
+        except KeyboardInterrupt:
+            return 0
     if args.command == "project":
         return _project(args)
     if args.command == "multi":
