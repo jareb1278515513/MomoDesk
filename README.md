@@ -1,8 +1,31 @@
 # MomoDesk · 默默桌宠
 
-MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、Mac 性能和应用未读。
+MOMO 面向微雪 ESP32-S3-LCD-1.3-B。目标是在 240 × 240 小屏上用像素橘猫或电子表情显示 Codex 状态、CPU 占用、内存用量和电池状态。
 
-**当前可用（M2 已验证，M3 部分接入）**　Mac 助手可以通过 USB 向微雪 B 款发送演示或真实 Codex 状态。桌面端已观察到任务开始、并发和用户中断，开启 `--verify` 后已核实正常完成。单次 CLI 调用支持明确的成功与失败。两款形象、中文、动画与灯光由设备本地绘制。真实模式下性能与未读仍为空。所有命令均在前台运行。
+**当前可用（M4 系统性能）**　Mac 助手可以通过 USB 向微雪 B 款发送演示或真实 Codex 状态。桌面端已观察到任务开始、并发和用户中断，开启 `--verify` 后已核实正常完成。单次 CLI 调用支持明确的成功与失败。两款形象、中文、动画与灯光由设备本地绘制。性能监控默认不读取应用角标，也不需要辅助功能权限。所有命令均在前台运行。
+
+## 常驻 Mac 性能页
+
+在项目根目录执行。先用 `ports` 核对端口。已配置 Codex Hooks 时，推荐使用下面的常驻模式。终端保留任务列表，小屏持续显示性能和底部任务状态。收到等待确认或未查看失败时，立即切回 Codex，解除后恢复性能页。
+
+```bash
+uv sync --project host --locked
+uv run --project host momodesk ports
+PORT=/dev/cu.usbmodemXXXX  # 换成上一步实际列出的端口
+uv run --project host momodesk live --source hooks --verify --page performance --port "$PORT"
+```
+
+只看系统指标时用 `uv run --project host momodesk live --source mac`。加 `--port "$PORT"` 同步到设备。此模式不连接 Codex，设备底部的「状态未知」仅指任务来源。按 Ctrl+C 退出。不同命令不要同时占用同一个串口。
+
+| 指标 | 显示方式 |
+| --- | --- |
+| CPU | 每 2 秒读取系统总占用率。首个样本预热，随后显示百分比、进度条和最近约一分钟的趋势，新样本靠右 |
+| 内存 | 每 2 秒更新。占用容量按总量减可用量计算，显示已用和总量（GiB）。百分比使用 psutil 的占用率，与 macOS 内存压力含义不同 |
+| 电量 | 每 30 秒更新。区分充电中、已接电和电池供电。无电池或不可用显示「—」 |
+
+- 在 `live` 和 `trace` 中，用 `--page performance` 固定性能页，用 `--page codex` 固定任务页。Codex 来源默认 `--page auto`，工作和结果期间显示任务页，空闲或状态未知时每 10 秒轮换有数据的页面。性能页底部保留任务状态。可以用 `--no-metrics` 关闭性能采集。
+- 系统监控不依赖消息数量。仅显式使用 `--badges` 时额外尝试读取 Dock 数字角标，`--page unread` 需搭配此参数。实际应用的数字变化尚未核实。未授权、无数字、红点和「99+」都按未知处理。
+- `uv run --project host momodesk trace --source mac --port "$PORT" --seconds 68` 用真实 Mac 指标比对设备回传。确认「性能匹配」大于零、「不符」为零。用 `uv run --project host python tools/check_board.py --performance --port "$PORT"` 核对合成任务抢占与恢复。两者都不写固件。
 
 ## 查看多个任务
 
