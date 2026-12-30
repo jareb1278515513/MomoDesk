@@ -130,7 +130,7 @@ def test_cli_live_hooks_with_isolated_home(tmp_path, monkeypatch):
                         lambda self, tasks, task, info: updates.append(table(task, tasks.rows())))
     worker = Thread(target=produce)
     worker.start()
-    assert main(["live", "--source", "hooks", "--seconds", "2"]) == 0
+    assert main(["live", "--no-metrics", "--source", "hooks", "--seconds", "2"]) == 0
     worker.join(timeout=2)
     assert not worker.is_alive() and "› T2" in updates[-1] and "等待 1" in updates[-1]
     assert "T1" in updates[-1] and "private" not in updates[-1]

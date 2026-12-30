@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .demo import Demo, describe
 from .device import VirtualDevice
-from .protocol import PETS
+from .protocol import PAGES, PETS
 from .replay import events, scenario
 from .transport import serial
 
@@ -103,8 +103,11 @@ def main(argv=None) -> int:
         tracing = name == "trace"
         help_text = "显示脱敏事件时间线并核对板端回传" if tracing else "只读观察 Codex"
         live = commands.add_parser(name, help=help_text)
-        live.add_argument("--source", choices=("exec", "hooks", "server"),
+        live.add_argument("--source", choices=("exec", "hooks", "server", "mac"),
                           required=not tracing, default="hooks")
+        live.add_argument("--page", choices=("auto", *PAGES), help="固定页或自动，等待与异常优先")
+        live.add_argument("--no-metrics", dest="metrics", action="store_false", help="关闭性能采样")
+        live.add_argument("--badges", action="store_true", help="额外读取三款应用的 Dock 数字角标")
         live.add_argument("--port", help="省略端口时只在终端观察")
         live.add_argument("--pet", choices=PETS, default="cat")
         live.add_argument("--brightness", type=int, default=60)
@@ -135,6 +138,12 @@ def main(argv=None) -> int:
             return 2
     if args.command in ("live", "trace"):
         from .live import run
+        if args.page is None:
+            args.page = "performance" if args.source == "mac" else "auto"
+        if args.source == "mac" and not args.metrics:
+            parser.error("独立监控 Mac 需要性能采样")
+        if args.page == "unread" and not args.badges:
+            parser.error("查看角标需要显式指定 --badges")
         if args.verify and args.source != "hooks":
             parser.error("--verify 只适用于 hooks")
         if args.recover and not args.verify:

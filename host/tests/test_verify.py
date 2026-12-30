@@ -162,7 +162,7 @@ def test_integrated_verify_loop(monkeypatch, tmp_path, capsys):
 
     thread = Thread(target=send)
     thread.start()
-    assert main(["trace", "--verify", "--seconds", "2"]) == 0
+    assert main(["trace", "--no-metrics", "--verify", "--seconds", "2"]) == 0
     thread.join(timeout=1)
     out = capsys.readouterr().out
     assert "T1 completed" in out and "completed=1" in out

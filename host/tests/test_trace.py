@@ -11,7 +11,7 @@ from momodesk.trace import Trace
 def test_trace_exec_redacts():
     cli = Path(sys.executable).with_name("momodesk")
     data = b'{"type":"turn.started","text":"private"}\n{"type":"turn.failed","error":"private"}\n'
-    out = subprocess.check_output([cli, "trace", "--source", "exec"], input=data, timeout=3).decode()
+    out = subprocess.check_output([cli, "trace", "--no-metrics", "--source", "exec"], input=data, timeout=3).decode()
     assert "private" not in out and "failed=1" in out and "T1 failed" in out
 
 

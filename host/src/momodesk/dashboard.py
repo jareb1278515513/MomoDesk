@@ -69,6 +69,7 @@ class Dashboard:
         self.tty = sys.stdout.isatty() and os.getenv("TERM") != "dumb"
         self.previous = None
         self.keyboard = None
+        self.monitor = ""
         self.entry = self.feedback = ""
         self.alerted = set()
 
@@ -108,6 +109,18 @@ class Dashboard:
             self.feedback = ""
             self.entry += chr(key[0]) if key in b"clearCLEARtT0123456789 " else "?"
 
+    def performance(self, connection):
+        display = f"MomoDesk    Mac 性能\n\n{self.monitor}\n\n{connection}    Ctrl+C 退出"
+        self._show(display)
+
+    def _show(self, display):
+        if display != self.previous:
+            if self.tty:
+                print("\033[H" + display.replace("\n", "\033[K\n") + "\033[J", end="", flush=True)
+            else:
+                print(display, flush=True)
+            self.previous = display
+
     def update(self, tasks, task, connection):
         rows = tasks.rows()
         if self.tty:
@@ -116,15 +129,16 @@ class Dashboard:
                 print("\a", end="", flush=True)
             self.alerted = failed
             height = shutil.get_terminal_size().lines - 7 - int(self.keyboard is not None)
+            height -= int(bool(self.monitor))
             note = history(tasks, task, height - len(rows))
             table_text = table(task, rows, color="NO_COLOR" not in os.environ,
                                limit=max(1, height))
+            if self.monitor:
+                note += "\n" + self.monitor
             display = f"{table_text}{note}\n\n{connection}    Ctrl+C 退出"
             if self.keyboard is not None:
                 display += f"\n仅移除本地记录，例 clear T2 ↵  > {self.entry or self.feedback}"
-            if display != self.previous:
-                print("\033[H" + display.replace("\n", "\033[K\n") + "\033[J", end="", flush=True)
-            self.previous = display
+            self._show(display)
         else:
             note = history(tasks, task)
             signature = (task.state, task.id, task.completed, connection, note,

@@ -4,10 +4,15 @@ from datetime import datetime
 import re
 
 from .hook import KINDS
+from .protocol import PAGES
 
 REPORT = re.compile(
     rb"MOMO seq=(\d{1,10}) state=([0-8]) pet=([01]) page=([012]) bl=(\d{1,3}) "
     rb"plays=(\d{1,10}) fps10=(\d{1,6}) psram=(\d{1,10}) missing=([01])"
+)
+PERF_REPORT = re.compile(
+    rb"MOMO perf seq=(\d{1,10}) cpu=(-?\d{1,3}) ram=(-?\d{1,3}) battery=(-?\d{1,3}) "
+    rb"power=([0-3]) used=(\d{1,8}) total=(\d{1,8}) samples=(\d{1,2})"
 )
 TASK_REPORT = re.compile(
     rb"MOMO tasks seq=(\d{1,10}) running=(\d{1,5}) waiting=(\d{1,5}) aliasLen=(\d{1,2})"
@@ -33,7 +38,8 @@ class Trace:
         self.session = None
         self.frames = deque(maxlen=32)
         self.matches = self.mismatches = 0
-        self.task_matches = 0
+        self.task_matches = self.perf_matches = 0
+        self.last_page = None
         self.batch_matches = 0
         self.last_counts = None
         self.last_report = None
@@ -60,6 +66,7 @@ class Trace:
             self.frames.clear()
             self.buffer.clear()
             self.last_report = None
+            self.last_page = None
             self.last_counts = None
         if not self.frames or self.frames[-1][0] != self.session.seq:
             value = link.last
@@ -67,8 +74,15 @@ class Trace:
             waiting = task.get("waiting", 0)
             counts = (task.get("active", 0)-waiting, waiting, len(task.get("project") or ""),
                       task.get("completed"))
+            page = PAGES.index(value.get("page", "codex"))
+            perf = None
+            if page == 1:
+                m = value["metrics"]
+                levels = tuple(-1 if m[k] is None else m[k] for k in ("cpu", "ram", "battery"))
+                perf = (*levels, (None, "charging", "ac", "battery").index(m.get("power")),
+                        m.get("ram_used_mib", 0), m.get("ram_total_mib", 0), len(m.get("cpu_history", [])))
             self.frames.append((self.session.seq, task["state"], int(value["pet"] == "neon"),
-                                0, value["brightness"], counts))
+                                page, value["brightness"], perf, counts))
         try:
             self.buffer.extend(link.port.read(512))
         except OSError:
@@ -78,6 +92,17 @@ class Trace:
         while b"\n" in self.buffer:
             line, _, self.buffer = self.buffer.partition(b"\n")
             line = line.removesuffix(b"\r")
+            perf = PERF_REPORT.fullmatch(line)
+            if perf:
+                seq, *fields = map(int, perf.groups())
+                expected = next((row for row in self.frames if row[0] == seq), None)
+                if expected:
+                    ok = expected[-2] == tuple(fields)
+                    self.perf_matches += int(ok)
+                    self.mismatches += int(not ok)
+                    if not self.quiet:
+                        log(f"板端性能{'匹配' if ok else '不符'} seq={seq} 趋势采样数={fields[-1]}")
+                continue
             details = TASK_REPORT.fullmatch(line)
             if details:
                 seq, running, waiting, length = map(int, details.groups()[:4])
@@ -102,13 +127,14 @@ class Trace:
             expected = next((row for row in self.frames if row[0] == seq), None)
             if not expected:
                 continue
-            ok = expected[:-1] == (seq, STATES[state], pet, page, level) and not missing
+            ok = expected[:-2] == (seq, STATES[state], pet, page, level) and not missing
             self.matches += int(ok)
             self.mismatches += int(not ok)
             signature = (state, pet, plays, ok)
-            if signature != self.last_report:
+            if signature != self.last_report or page != self.last_page:
+                self.last_page = page
                 if not self.quiet:
-                    log(f"板端{'匹配' if ok else '不符'} seq={seq} {STATES[state]} 累计提醒={plays}")
+                    log(f"板端{'匹配' if ok else '不符'} seq={seq} {STATES[state]} {PAGES[page]} 累计提醒={plays}")
                 self.last_report = signature
         if len(self.buffer) > 256:
             self.buffer.clear()
@@ -116,4 +142,4 @@ class Trace:
     def summary(self):
         counts = " ".join(f"{name}={count}" for name, count in self.events.items())
         log(f"统计 {counts or '无事件'} · 板端匹配={self.matches} 任务统计匹配={self.task_matches} "
-            f"含完成数={self.batch_matches} 不符={self.mismatches}")
+            f"含完成数={self.batch_matches} 性能匹配={self.perf_matches} 不符={self.mismatches}")

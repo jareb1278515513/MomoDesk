@@ -82,7 +82,7 @@ def test_interactive_live_clears_locally_and_restores_terminal(tmp_path, monkeyp
                 output += os.read(primary, 8192)
 
     try:
-        with subprocess.Popen([cli, "live", "--source", "hooks", "--seconds", "6"],
+        with subprocess.Popen([cli, "live", "--no-metrics", "--source", "hooks", "--seconds", "6"],
                               stdin=terminal, stdout=terminal) as proc:
             try:
                 wait_for("仅移除本地记录")

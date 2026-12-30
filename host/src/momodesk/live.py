@@ -12,6 +12,8 @@ import time
 
 from . import inbox, server
 from .dashboard import Dashboard
+from .monitor import Monitor
+from .protocol import PAGES
 from .state import Event, Tasks
 from .trace import Trace, log
 from .usb import Usb
@@ -45,11 +47,42 @@ def exec_events(lines):
         yield Event("lost", source="exec")
 
 
-def snapshot(task, pet, brightness):
+class Pages:
+    """只决定本帧画面，不参与任务排序、批次和灯光通知。"""
+    def __init__(self, preference):
+        self.preference = preference
+        self.current = "codex"
+        self.deadline = None
+
+    def select(self, now, task, reading):
+        if task.state in ("waiting", "failed"):
+            self.deadline = None
+            return "codex"
+        if self.preference != "auto":
+            return self.preference
+        if task.state not in ("idle", "unknown"):
+            self.deadline = None
+            return "codex"
+        available = {"codex"}
+        if any(reading.metrics.get(k) is not None for k in ("cpu", "ram", "battery")):
+            available.add("performance")
+        if any(v is not None for v in reading.apps.values()):
+            available.add("unread")
+        if self.deadline is None:
+            self.current = "codex"
+            self.deadline = now + 10
+        elif now >= self.deadline or self.current not in available:
+            index = PAGES.index(self.current)
+            self.current = next(p for p in PAGES[index+1:] + PAGES if p in available)
+            self.deadline = now + 10
+        return self.current
+
+
+def snapshot(task, pet, brightness, *, page="codex", reading=None):
     return {"mode": "live", "clock": datetime.now().strftime("%H:%M"), "pet": pet,
-            "page": "codex", "brightness": brightness, "task": asdict(task),
-            "metrics": dict.fromkeys(("cpu", "ram", "battery")),
-            "apps": dict.fromkeys(("wechat", "mail", "messages"))}
+            "page": page, "brightness": brightness, "task": asdict(task),
+            "metrics": reading.metrics if reading else dict.fromkeys(("cpu", "ram", "battery")),
+            "apps": reading.apps if reading else dict.fromkeys(("wechat", "mail", "messages"))}
 
 
 def apply(tasks, now, event):
@@ -92,8 +125,11 @@ def run(args):
                 print(f"已启用本机元数据核验 · {scope}", flush=True)
         elif args.source == "exec":
             Thread(target=_reader, args=(queue,), daemon=True).start()
-        else:
+        elif args.source == "server":
             Thread(target=server.watch, args=(queue, stop), daemon=True).start()
+        monitor = Monitor(metrics=getattr(args, "metrics", False), badges=getattr(args, "badges", False))
+        monitor.start(stop)
+        pages = Pages(getattr(args, "page", "codex"))
         if trace:
             stack.callback(trace.summary)
         print(f"只读观察 {args.source} · 按 Ctrl+C 退出", flush=True)
@@ -107,6 +143,7 @@ def run(args):
             if not tasks.closed(event):
                 verifier.register(event, key)
 
+        last_summary = None
         keyboard = panel.keyboard if panel else None
         inputs = [sock] if args.source == "hooks" else []
         if keyboard is not None:
@@ -126,19 +163,36 @@ def run(args):
                            f"等待={task.waiting} 完成={task.completed}")
                 if trace:
                     log(message)
-                elif not panel:
+                elif not panel and args.source != "mac":
                     print(message, flush=True)
                 last = task
+            reading = monitor.read()
+            page = pages.select(now, task, reading)
             if link:
-                link.send(snapshot(task, args.pet, args.brightness), now)
+                link.send(snapshot(task, args.pet, args.brightness, page=page, reading=reading), now)
                 if trace:
                     trace.board(link)
             if panel:
                 connection = "仅 Mac" if not link else ("串口已发送" if link.port else "串口重连中")
-                panel.update(tasks, task, connection)
+                if (panel.tty or args.source == "mac") and monitor.sources:
+                    panel.monitor = reading.summary()
+                    connection += " · " + page
+                if args.source == "mac":
+                    panel.performance(connection)
+                else:
+                    panel.update(tasks, task, connection)
+            elif args.source == "mac" and not trace:
+                summary = reading.summary()
+                if summary != last_summary:
+                    print(summary, flush=True)
+                    last_summary = summary
             drained = not link or (now - start >= USB_STARTUP_SECONDS and not tasks.next_expiry())
             if now >= deadline or (eof and drained):
                 if trace and link and (not link.port or not trace.matches or trace.mismatches):
+                    return 1
+                if (trace and link and args.source == "mac" and pages.preference == "performance"
+                        and not trace.perf_matches):
+                    log("尚未收到性能字段回报，请核对固件版本或增加观察时长")
                     return 1
                 return int(link is not None and not link.sent)
             event = Event("tick")

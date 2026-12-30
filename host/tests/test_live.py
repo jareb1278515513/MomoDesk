@@ -33,13 +33,13 @@ CLI = Path(sys.executable).with_name("momodesk")
 
 def test_exec_entry():
     raw = b'{"type":"turn.started"}\n{"type":"turn.completed","text":"hidden"}\n'
-    result = subprocess.run([CLI, "live", "--source", "exec"], input=raw,
+    result = subprocess.run([CLI, "live", "--no-metrics", "--source", "exec"], input=raw,
                             capture_output=True, check=True, timeout=5)
     assert b"completed T1" in result.stdout and b"hidden" not in result.stdout and not result.stderr
 
 
 def test_exec_exit_with_open_pipe():
-    with subprocess.Popen([CLI, "live", "--source", "exec", "--seconds", "1"],
+    with subprocess.Popen([CLI, "live", "--no-metrics", "--source", "exec", "--seconds", "1"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         proc.stdin.write(b'{"type":"turn.started"}\n{"partial":')
         proc.stdin.flush()
