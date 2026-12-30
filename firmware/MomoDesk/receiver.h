@@ -12,7 +12,7 @@ enum Power { Unspecified, Charging, AC, OnBattery };
 struct Frame {
   State state = Connecting;
   Page page = Codex;
-  bool neon = false, demo = false;
+  bool neon = false, demo = false, light = true;
   uint8_t brightness = 40;
   uint32_t seq = 0, active = 0, waiting = 0;
   int32_t completed = -1; // 旧版 v1 快照没有批次统计。
@@ -109,6 +109,10 @@ inline bool parse(char* s, size_t n, Frame& f) {
       clock[2]!=':' || strspn(clock+3,"0123456789")!=2 ||
       clock[0]>'2' || (clock[0]=='2' && clock[1]>'3') || clock[3]>'5') return false;
   strcpy(f.sid,sid); strcpy(f.clock,clock);
+  if (o.containsKey("light")) {
+    if (!o["light"].is<bool>()) return false;
+    f.light=o["light"].as<bool>();
+  }
   f.seq=o["seq"]; f.brightness=o["brightness"];
   f.demo=o["mode"]=="demo"; f.neon=o["pet"]=="neon";
   if ((!f.demo && o["mode"]!="live") || (!f.neon && o["pet"]!="cat")) return false;

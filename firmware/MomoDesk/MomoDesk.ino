@@ -92,7 +92,7 @@ void loop() {
     case Completed: case Stopped: power=receiver.lit(now)?28:0; break;
     default: break;
   }
-  lamp(colors[f.state],power);
+  lamp(colors[f.state],f.light?power:0);
   if (dirty || (now-refresh>=PERIOD && f.state!=Connecting && f.state!=Stopped &&
                 f.state!=Unknown)) {
     refresh=now;
@@ -113,6 +113,9 @@ void loop() {
       Serial.printf("MOMO perf seq=%u cpu=%d ram=%d battery=%d power=%d used=%u total=%u samples=%u\n",
         unsigned(f.seq),int(f.metrics[0]),int(f.metrics[1]),int(f.metrics[2]),int(f.power),
         unsigned(f.usedMiB),unsigned(f.totalMiB),unsigned(f.samples));
+    if (f.seq)
+      Serial.printf("MOMO light seq=%u enabled=%d on=%d\n",
+        unsigned(f.seq),int(f.light),int(lastColor!=0));
     report=now;
     frames=0;
   }

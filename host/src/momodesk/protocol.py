@@ -75,6 +75,9 @@ def _project(value, fields):
 
 def validate(value: object) -> dict:
     frame = _project(value, _FIELDS)
+    if "light" in value:
+        _require(type(value["light"]) is bool)
+        frame["light"] = value["light"]
     source, metrics = value["metrics"], frame["metrics"]
     if "power" in source:
         power = source["power"]

@@ -20,6 +20,17 @@ int main() {
   assert(send("bad\n"+a+"\r",0)==1 && r.frame.state==Waiting);
   assert(r.frame.active==2 && r.frame.waiting==1 && !*r.frame.project);
   assert(r.frame.completed==-1);
+  Receiver lamps;
+  auto setLight=[&](std::string value) {
+    auto line=sub(a,"{","{\"light\":"+value+",");
+    bool ok=false;
+    for (char ch:line+"\n") ok=lamps.feed(ch,10);
+    return ok;
+  };
+  for (auto bad : {"1","0","null","[]","\"false\""}) assert(!setLight(bad));
+  assert(setLight("false") && !lamps.frame.light && lamps.frame.state==Waiting);
+  for (char ch:b+"\n") lamps.feed(ch,20);
+  assert(lamps.frame.light && lamps.plays==1);
   Receiver monitor;
   auto performance=[&](std::string extra) {
     auto line=sub(a,"\"cpu\":32",extra+",\"cpu\":32");

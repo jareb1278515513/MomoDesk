@@ -84,3 +84,15 @@ def test_reject_monitor_extensions(samples, extra):
     samples[0]["metrics"].update(extra)
     with pytest.raises(InvalidFrame):
         encode(samples[0])
+
+
+@pytest.mark.parametrize("light", [True, False, None, 0, 1, "false", []])
+def test_light_strict_and_legacy(samples, light):
+    frame = samples[0]
+    assert "light" not in decode(encode(frame))
+    frame["light"] = light
+    if type(light) is bool:
+        assert decode(encode(frame))["light"] is light
+    else:
+        with pytest.raises(InvalidFrame):
+            encode(frame)
