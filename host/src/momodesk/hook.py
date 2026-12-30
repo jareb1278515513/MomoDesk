@@ -75,15 +75,20 @@ def forward(raw, path):
     if event:
         # 只有显式核验入口能接收原始查询键。项目路径不离开此进程。
         alternate = path.with_suffix(".verify")
+        recover = not alternate.exists() and path.with_suffix(".recover").is_socket()
+        if recover:
+            alternate = path.with_suffix(".recover")
+        attach = event[0] == "start"
         if not path.exists() and alternate.is_socket():
             info = alternate.lstat()
             if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid()
                     or info.st_mode & 0o077):
                 return
             path = alternate
-            if event[0] == "start":
+            attach = attach or (recover and event[0] == "attempt")
+            if attach:
                 event.append(row["session_id"])
-        if event[0] == "start":
+        if attach:
             project = project_alias(row.get("cwd"))
             if project:
                 event.append({"project": project})

@@ -64,6 +64,8 @@ def main(argv=None) -> int:
         live.add_argument("--seconds", type=int, default=600 if tracing else 0)
         live.add_argument("--verify", action="store_true",
                           help="仅 hooks，允许在本机内存中使用会话 ID 只读核验轮次元数据")
+        live.add_argument("--recover", action="store_true",
+                          help="搭配 --verify，允许模型请求携带本机会话 ID 以接续正在执行的主轮次")
     args = parser.parse_args(argv)
     if args.command == "multi":
         from .multi import run
@@ -78,6 +80,8 @@ def main(argv=None) -> int:
         from .live import run
         if args.verify and args.source != "hooks":
             parser.error("--verify 只适用于 hooks")
+        if args.recover and not args.verify:
+            parser.error("--recover 需要 --verify")
         if args.seconds < 0 or not 10 <= args.brightness <= 100:
             parser.error("秒数不能为负数，亮度范围为 10–100")
         try:

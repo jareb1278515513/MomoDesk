@@ -13,7 +13,9 @@ from .state import Event
 
 
 @contextmanager
-def listen(path=None, *, verify=False):
+def listen(path=None, *, verify=False, recover=False):
+    if recover and not verify:
+        raise ValueError("接续需要核验")
     path = path or endpoint()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not private(path.parent):
@@ -22,8 +24,8 @@ def listen(path=None, *, verify=False):
         socket.AF_UNIX, socket.SOCK_DGRAM
     ) as sock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        alternate = path.with_suffix(".verify")
-        for target in (path, alternate):
+        alternate = path.with_suffix(".recover" if recover else ".verify")
+        for target in (path, path.with_suffix(".verify"), path.with_suffix(".recover")):
             if target.is_socket() and stat.S_ISSOCK(target.lstat().st_mode):
                 target.unlink()
         if verify:
@@ -37,7 +39,7 @@ def listen(path=None, *, verify=False):
             path.unlink(missing_ok=True)
 
 
-def receive(sock, register=None):
+def receive(sock, register=None, *, recover=False):
     try:
         row = json.loads(sock.recv(513))
     except (ValueError, RecursionError):
@@ -46,12 +48,13 @@ def receive(sock, register=None):
         return None
     kind, session, turn = row[:3]
     project = None
-    if kind == "start" and isinstance(row[-1], dict):
+    attach = kind == "start" or (recover and kind == "attempt")
+    if attach and isinstance(row[-1], dict):
         extra = row.pop()
         project = extra.get("project")
         if len(extra) != 1 or not isinstance(project, str) or not PROJECT.fullmatch(project):
             return None
-    if len(row) not in (3, 4):
+    if len(row) not in (3, 4) or (recover and kind == "attempt" and len(row) != 4):
         return None
     if not all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
                for v in (session, turn)):
@@ -65,7 +68,7 @@ def receive(sock, register=None):
     event = Event(kind, turn, session=session, source="hooks", project=project)
     if len(row) == 4:
         key = row[3]
-        if (register is None or kind != "start" or not isinstance(key, str)
+        if (register is None or not attach or not isinstance(key, str)
                 or not re.fullmatch("[a-zA-Z0-9_-]{1,256}", key)
                 or hashlib.sha256(key.encode()).hexdigest() != session):
             return None

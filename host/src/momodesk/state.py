@@ -60,6 +60,7 @@ class _Turn:
     notice: str | None = None
     last_ms: int | None = None
     degraded: bool = False
+    resumed: bool = False
 
     def row(self, now):
         last = self.end if self.end is not None else now
@@ -72,6 +73,8 @@ class _Turn:
             reasons.append("审批")
         if self.degraded and self.state == "unknown":
             reasons.append("核验中断")
+        if self.resumed:
+            reasons.append("接续")
         return TaskRow(f"T{self.number}", self.project, self.state, elapsed, quiet, "+".join(reasons))
 
     def clear_questions(self):
@@ -108,8 +111,9 @@ class _Turn:
 class Tasks:
     """每个实例只接受一个选定来源，避免无法关联的来源重复计数。"""
 
-    def __init__(self, source: str = "demo", *, known_idle: bool = False):
+    def __init__(self, source: str = "demo", *, known_idle: bool = False, recover: bool = False):
         self.source = source
+        self.recover = recover
         # 休息是本机已观察任务的展示状态，不推断其他窗口是否空闲。
         self.can_rest = known_idle
         self.turns: dict[tuple[str, str, str], _Turn] = {}
@@ -202,7 +206,7 @@ class Tasks:
         if not event.turn or (not hook_only and kind not in TURN_EVENTS):
             return None
         key = (event.source, event.session, event.turn)
-        if hook_only and key not in self.turns:
+        if hook_only and key not in self.turns and not (self.recover and kind == "attempt"):
             return None
         if kind in ("question", "question_end") and not event.request:
             return None
@@ -242,6 +246,8 @@ class Tasks:
         match kind:
             case "attempt":
                 # 模型请求可在卡片打开时继续，不能视作用户输入。
+                if self.recover and turn.start is None:
+                    turn.start, turn.project, turn.resumed = now, event.project, True
                 if not turn.pending:
                     turn.state = "running"
             case "question":

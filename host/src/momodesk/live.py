@@ -69,7 +69,8 @@ def _reader(queue):
 
 
 def run(args):
-    tasks = Tasks(source=args.source)
+    recover = getattr(args, "recover", False)
+    tasks = Tasks(source=args.source, recover=recover)
     start = time.monotonic()
     deadline = start + args.seconds if args.seconds else float("inf")
     link = Usb(args.port) if args.port else None
@@ -83,11 +84,12 @@ def run(args):
             stack.callback(link.close)
         stack.callback(stop.set)
         if args.source == "hooks":
-            sock = stack.enter_context(inbox.listen(verify=args.verify))
+            sock = stack.enter_context(inbox.listen(verify=args.verify, recover=recover))
             if args.verify:
                 from .verify import Verifier
                 verifier = Verifier(stop)
-                print("已启用本机元数据核验 · 仅关联新主轮次", flush=True)
+                scope = "可从后续模型请求接续主轮次" if recover else "仅关联新主轮次"
+                print(f"已启用本机元数据核验 · {scope}", flush=True)
         elif args.source == "exec":
             Thread(target=_reader, args=(queue,), daemon=True).start()
         else:
@@ -100,6 +102,7 @@ def run(args):
             panel = stack.enter_context(Dashboard().screen(controls=args.source == "hooks"))
             if link:
                 link.quiet = True
+
         def register(event, key):
             if not tasks.closed(event):
                 verifier.register(event, key)
@@ -150,7 +153,7 @@ def run(args):
                             return 0
                         event = panel.keypress(key, tasks) or event
                     elif sock in ready:
-                        event = inbox.receive(sock, register if verifier else None) or event
+                        event = inbox.receive(sock, register if verifier else None, recover=recover) or event
                     if verifier:
                         verifier.observe(event)
             else:
