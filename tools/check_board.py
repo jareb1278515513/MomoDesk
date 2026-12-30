@@ -2,10 +2,61 @@
 import argparse
 import time
 
-from momodesk.live import snapshot
+from momodesk.live import Pages, snapshot
+from momodesk.monitor import Reading
+from momodesk.protocol import PAGES
 from momodesk.state import Event, Tasks
 from momodesk.trace import REPORT, STATES, Trace
 from momodesk.usb import Usb, slideshow, _open, candidates
+
+
+def performance(port):
+    """合成任务和指标。逐步等到板端确认页面与状态后再推进。"""
+    link, trace = Usb(port), Trace()
+    link.quiet = True
+    tasks, pages = Tasks(), Pages("performance")
+    scene = [
+        (Event("start", "a"), "running", "performance"),
+        (Event("wait", "a", "q"), "waiting", "codex"),
+        (Event("resolve", "a", "q"), "running", "performance"),
+        (Event("failed", "a"), "failed", "codex"),
+        # 单独一次失败不代表已确认空闲，已查看后恢复性能页并保留未知提示。
+        (Event("seen", "a"), "unknown", "performance"),
+        (Event("idle"), "idle", "performance"),
+    ]
+    start = time.monotonic()
+    try:
+        for i, (event, state, target) in enumerate(scene):
+            now = time.monotonic()
+            task = tasks.update(int((now-start)*1000), event)
+            metrics = dict(cpu=38, ram=82, ram_used_mib=13435, ram_total_mib=16384,
+                           cpu_history=[12, 15, 28, 73, 52, 38],
+                           battery=72 if i < 4 else None, power="charging" if i < 4 else None)
+            reading = Reading(metrics, dict(wechat=None, mail=None, messages=None), {})
+            page = pages.select(now, task, reading)
+            if (task.state, page) != (state, target):
+                print(f"第 {i+1} 步主机状态或页面不符，收到 {task.state} {page}")
+                return 1
+            value = snapshot(task, "neon", 60, reading=reading, page=page)
+            value["mode"] = "demo"
+            end = now + 9
+            count = trace.matches
+            while time.monotonic() < end:
+                link.send(value, time.monotonic())
+                trace.board(link)
+                if not link.port or trace.mismatches:
+                    return 1
+                if (trace.matches > count and STATES[trace.last_report[0]] == state
+                        and PAGES[trace.last_page] == target):
+                    break
+                time.sleep(.1)
+            else:
+                return 1
+        print("已核对性能页、等待抢占、恢复、异常抢占和已查看后恢复")
+        return 0
+    finally:
+        link.close()
+        trace.summary()
 
 
 def hold(port):
@@ -156,8 +207,11 @@ if __name__ == "__main__":
     parser.add_argument("--port", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replug", action="store_true")
+    mode.add_argument("--performance", action="store_true", help="验证固定性能页与任务抢占")
     mode.add_argument("--hold", action="store_true", help="真机验证两分钟完成提示和自动休息")
     args = parser.parse_args()
+    if args.performance:
+        raise SystemExit(performance(args.port))
     if args.hold:
         raise SystemExit(hold(args.port))
     raise SystemExit(replug(args.port) if args.replug else run(args.port))
