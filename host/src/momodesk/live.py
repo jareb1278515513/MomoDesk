@@ -52,13 +52,6 @@ def snapshot(task, pet, brightness):
 
 
 def apply(tasks, now, event):
-    if event.kind == "attempt":
-        # 仅允许恢复同轮 Stop。模型请求会在问答卡片打开时继续，不能视作用户输入。
-        key = (event.source, event.session, event.turn)
-        turn = tasks.turns.get(key)
-        if turn is None or turn.state != "unknown" or turn.end is not None:
-            return tasks.update(now)
-        event = Event("start", event.turn, session=event.session, source=event.source)
     return tasks.update(now, event)
 
 

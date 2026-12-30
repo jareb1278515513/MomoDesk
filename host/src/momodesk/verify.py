@@ -8,6 +8,8 @@ import time
 from . import server
 from .state import Event
 
+CHECK_GRACE_S = 30
+
 
 @dataclass
 class Target:
@@ -18,6 +20,12 @@ class Target:
     reason: str = ""
     due: float = 0
     retire: float | None = None
+    missing_since: float | None = None
+    degraded: bool = False
+
+    def fresh(self):
+        self.retire = self.missing_since = None
+        self.degraded = False
 
     def sample(self, client):
         # 只读当前会话最近四个轮次的元数据，绝不按时间相近猜测对应关系。
@@ -64,7 +72,7 @@ class Verifier:
             pass  # 拥塞时降级为仅观察 Hook，不能拖慢串口心跳。
 
     def observe(self, event):
-        if event.kind not in ("stopped", "Stop", "attempt"):
+        if event.kind not in ("stopped", "Stop", "attempt", "question", "question_end", "permission"):
             return
         try:
             self.input.put_nowait(event)
@@ -75,15 +83,19 @@ class Verifier:
         event = item.start if isinstance(item, Target) else item
         tag = event.session, event.turn
         if isinstance(item, Target):
-            if len(self.targets) < 64:
-                self.targets.setdefault(tag, item)
+            if tag in self.targets:
+                self.targets[tag].fresh()
+            elif len(self.targets) < 64:
+                self.targets[tag] = item
         elif item.kind == "stopped":
             self.targets.pop(tag, None)
         elif tag in self.targets:
             target = self.targets[tag]
-            target.retire = time.monotonic() + 30 if item.kind == "Stop" else None
             if item.kind == "Stop":
+                target.retire = time.monotonic() + CHECK_GRACE_S
                 target.due = 0
+            else:
+                target.fresh()
 
     def _update(self, target, reason, value):
         start = target.start
@@ -98,13 +110,24 @@ class Verifier:
         if reason != target.reason:
             target.reason = reason
             self.output.put((replace(start, kind="check_" + reason), None))
+        # 只有连续核验失败才降级。匹配到非终态的长任务没有静默期限。
+        if reason in ("unmatched", "unavailable"):
+            now = time.monotonic()
+            if target.missing_since is None:
+                target.missing_since = now
+            elif not target.degraded and now - target.missing_since >= CHECK_GRACE_S:
+                target.degraded = True
+                self.output.put((replace(start, kind="check_degraded"), None))
+        else:
+            target.missing_since = None
+            target.degraded = False
         if reason == "active":
             for kind, flags in (("wait", value-target.flags), ("resolve", target.flags-value)):
                 for flag in sorted(flags):
                     self.output.put((replace(start, kind=kind, request=flag), None))
             target.flags = value
         elif target.flags:
-            self.output.put((replace(start, kind="uncertain"), None))
+            self.output.put((replace(start, kind="check_degraded"), None))
             target.flags.clear()
 
     def _run(self):

@@ -4,7 +4,7 @@ import os
 import shutil
 import sys
 
-LABELS = {"waiting": "等待确认", "running": "正在工作", "failed": "意外中断",
+LABELS = {"waiting": "等待确认", "running": "正在工作", "failed": "执行失败",
           "completed": "本轮完成", "stopped": "已停止", "unknown": "状态未知",
           "idle": "休息一下"}
 COLORS = {"waiting": 220, "running": 84, "failed": 203, "completed": 84, "stopped": 215}
@@ -23,14 +23,15 @@ def table(task, rows, *, color=False, limit=None):
 
     running = tint("running", f"运行 {task.active-task.waiting}")
     waiting = tint("waiting", f"等待 {task.waiting}")
-    lines = [f"MomoDesk    {running}    {waiting}", "─" * 44]
+    lines = [f"MomoDesk    {running}    {waiting}", "─" * 68]
     if not rows:
         return "\n".join([*lines, LABELS[task.state]])
-    lines.append("  编号     项目          状态          用时")
+    lines.append("  编号      项目          状态      用时      距上次活动  详情")
     for row in rows[:limit]:
         mark = "›" if task.id == row.id else " "
         label = tint(row.state, LABELS[row.state])
-        lines.append(f"{mark} {row.id:<8} {(row.project or '-'):12}  {label}  {duration(row.elapsed_s)}")
+        lines.append(f"{mark} {row.id:<8} {(row.project or '-'):12}  {label}  {duration(row.elapsed_s)}"
+                     f"  {duration(row.quiet_s)}    {row.detail}".rstrip())
     if limit is not None and len(rows)>limit:
         lines.append(f"还有 {len(rows)-limit} 项，拉高终端窗口可查看更多")
     return "\n".join(lines)
@@ -66,7 +67,8 @@ class Dashboard:
                 print("\033[H" + display.replace("\n", "\033[K\n") + "\033[J", end="", flush=True)
             self.previous = display
         else:
-            signature = (task.state, task.id, connection, note, [(r.id, r.project, r.state) for r in rows])
+            signature = (task.state, task.id, connection, note,
+                         [(r.id, r.project, r.state, r.detail) for r in rows])
             if self.previous != signature:
                 print(table(task, rows) + note, connection, sep="\n", flush=True)
             self.previous = signature

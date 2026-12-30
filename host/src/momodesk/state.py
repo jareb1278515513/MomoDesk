@@ -42,6 +42,8 @@ class TaskRow:
     project: str | None
     state: str
     elapsed_s: int | None
+    quiet_s: int | None = None
+    detail: str = ""
 
 
 @dataclass
@@ -56,11 +58,21 @@ class _Turn:
     seq: int = -1
     seen: bool = False
     notice: str | None = None
+    last_ms: int | None = None
+    degraded: bool = False
 
     def row(self, now):
         last = self.end if self.end is not None else now
         elapsed = None if self.start is None else (last - self.start) // 1000
-        return TaskRow(f"T{self.number}", self.project, self.state, elapsed)
+        quiet = None if self.last_ms is None else (now - self.last_ms) // 1000
+        reasons = []
+        if any(k.startswith("input:") or k in ("question", "waitingOnUserInput") for k in self.pending):
+            reasons.append("回答")
+        if "waitingOnApproval" in self.pending or "approval" in self.pending:
+            reasons.append("审批")
+        if self.degraded and self.state == "unknown":
+            reasons.append("核验中断")
+        return TaskRow(f"T{self.number}", self.project, self.state, elapsed, quiet, "+".join(reasons))
 
     def clear_questions(self):
         for request in list(self.pending):
@@ -166,11 +178,15 @@ class Tasks:
                 if self.can_rest and turn.state == "unknown":
                     turn.state, turn.end = "idle", now
             return None
-        question = self.source == "hooks" and kind in ("question", "question_end")
-        if not event.turn or (not question and kind not in TURN_EVENTS):
+        hook_only = self.source == "hooks" and kind in (
+            "question", "question_end", "attempt", "check_degraded", "check_active"
+        )
+        if not event.turn or (not hook_only and kind not in TURN_EVENTS):
             return None
         key = (event.source, event.session, event.turn)
-        if question and (not event.request or key not in self.turns):
+        if hook_only and key not in self.turns:
+            return None
+        if kind in ("question", "question_end") and not event.request:
             return None
         if key not in self.turns:
             if kind in ("resolve", "seen", "permission", "tool_error", "uncertain"):
@@ -188,7 +204,28 @@ class Tasks:
                 return turn
             return None
 
+        if kind == "check_degraded":
+            # 核验通道掉线不等于独立的 Hook 问答已解除。
+            for flag in ("waitingOnApproval", "waitingOnUserInput"):
+                turn.pending.pop(flag, None)
+            turn.degraded = True
+            if not turn.pending and turn.state != "unknown":
+                turn.state = "unknown"
+                return turn
+            return None
+        if kind == "check_active":
+            if turn.degraded and not turn.pending:
+                turn.state = "running"
+            turn.degraded = False
+            return None
+        if kind in ("start", "attempt", "permission", "question", "question_end", "Stop", "stop"):
+            turn.last_ms = now
+            turn.degraded = False
         match kind:
+            case "attempt":
+                # 模型请求可在卡片打开时继续，不能视作用户输入。
+                if not turn.pending:
+                    turn.state = "running"
             case "question":
                 if "question_end:" + event.request not in turn.events:
                     turn.pending.setdefault("input:" + event.request, now)
@@ -214,9 +251,12 @@ class Tasks:
                 if not turn.pending:
                     turn.state = "running"
             case "wait" if event.request:
+                if event.request not in turn.pending:
+                    turn.last_ms = now
                 turn.pending.setdefault(event.request, now)
                 turn.state = "waiting"
             case "resolve" if event.request in turn.pending:
+                turn.last_ms = now
                 del turn.pending[event.request]
                 if self.source == "hooks" and event.request == "waitingOnUserInput":
                     turn.clear_questions()
@@ -239,6 +279,8 @@ class Tasks:
                 if kind in HOLD_MS:
                     self.can_rest = True
                 turn.end = max(turn.start or 0, now - max(0, event.age_ms))
+                turn.last_ms = turn.end
+                turn.degraded = False
                 return turn
         return None
 
