@@ -87,7 +87,7 @@ def main(argv=None) -> int:
     action = project.add_mutually_exclusive_group()
     action.add_argument("--set", dest="alias", help="添加或替换该目录的简称")
     action.add_argument("--remove", action="store_true", help="移除该目录的映射")
-    multi = commands.add_parser("multi", help="演示三个并发任务及两次等待，持续 32 秒")
+    multi = commands.add_parser("multi", help="演示五项任务分批完成、两次等待，持续 38 秒")
     multi.add_argument("--port", help="指定开发板时同时核对板端回报")
     multi.add_argument("--pet", choices=PETS, default="cat")
     usb = commands.add_parser("show", help="向明确选定的 MomoDesk 板发送合成演示")

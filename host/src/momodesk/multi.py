@@ -1,4 +1,4 @@
-"""三轮并发的合成演示。无须 Codex、配置文件或开发板。"""
+"""五轮并发的合成演示。无须 Codex、配置文件或开发板。"""
 import time
 
 from .dashboard import Dashboard
@@ -12,15 +12,19 @@ SCENE = (
     (0, Event("start", "a", project="ESP32")),
     (0, Event("start", "b", project="MyLifeOS")),
     (0, Event("start", "c", project="Python")),
-    (7, Event("wait", "b", "question")),
-    (12, Event("wait", "c", "approval")),
-    (17, Event("resolve", "b", "question")),
-    (22, Event("resolve", "c", "approval")),
-    (27, Event("completed", "a")),
-    (27, Event("completed", "b")),
-    (27, Event("completed", "c")),
+    (0, Event("start", "d", project="ESP32")),
+    (0, Event("start", "e", project="Python")),
+    (6, Event("completed", "d")),
+    (6, Event("completed", "e")),
+    (10, Event("wait", "b", "question")),
+    (14, Event("wait", "c", "approval")),
+    (18, Event("completed", "a")),
+    (22, Event("resolve", "b", "question")),
+    (26, Event("resolve", "c", "approval")),
+    (30, Event("completed", "b")),
+    (34, Event("completed", "c")),
 )
-END = 32
+END = 38
 
 
 def run(args):
@@ -31,6 +35,8 @@ def run(args):
         link.quiet = True
     index = 0
     confirmed = []
+    baseline = None
+    reminders_ok = True
     start = time.monotonic()
     try:
         with Dashboard().screen() as panel:
@@ -48,6 +54,11 @@ def run(args):
                     link.send(value, now)
                     before = trace.task_matches
                     trace.board(link)
+                    if trace.last_report:
+                        state, _, plays, _ = trace.last_report
+                        if baseline is None:
+                            baseline = plays
+                        reminders_ok &= plays - baseline == int(state == 1)
                     if trace.task_matches > before and confirmed[-1:] != [trace.last_counts]:
                         confirmed.append(trace.last_counts)
                     status = "串口已发送" if link.port else "串口重连中"
@@ -57,8 +68,13 @@ def run(args):
         if link:
             link.close()
             trace.summary()
-    expected = [(3, 0, 5), (2, 1, 8), (1, 2, 8), (2, 1, 6), (3, 0, 5), (0, 0, 6)]
-    if link and (not trace.matches or trace.mismatches or confirmed != expected):
-        print("未完整确认六个阶段，请检查串口和板端版本。")
+    # 运行、等待、主任务简称字节数、完成。
+    expected = [(5,0,5,0), (3,0,5,2), (2,1,8,2), (1,2,8,2), (0,2,8,3),
+                (1,1,6,3), (2,0,8,3), (1,0,6,4), (0,0,6,5)]
+    if link and (not trace.matches or trace.mismatches or confirmed != expected
+                 or not reminders_ok or not trace.last_report or trace.last_report[0] != 1):
+        print("未完整确认九个阶段和提醒次数，请检查串口和板端版本。")
         return 1
+    if link:
+        print("九个阶段均已核对，只有最后一项完成时触发提醒。")
     return 0
