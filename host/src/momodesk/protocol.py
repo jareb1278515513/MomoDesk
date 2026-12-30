@@ -75,6 +75,10 @@ def _project(value, fields):
 def validate(value: object) -> dict:
     frame = _project(value, _FIELDS)
     task = frame["task"]
+    if "completed" in value["task"]:
+        count = value["task"]["completed"]
+        _require(_integer(0, 65535)(count))
+        task["completed"] = count
     project = value["task"].get("project")
     if project is not None:
         _require(task["id"] is not None and isinstance(project, str) and PROJECT.fullmatch(project))

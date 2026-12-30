@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from .batch import Batch
+
 HOLD_MS = {"completed": 120_000, "stopped": 3_000}
 # 桌面问答可能在发出卡片后立即返回，不能把这个回调当成用户已回答。
 QUICK_RETURN_MS = 1_000
@@ -36,6 +38,7 @@ class Task:
     elapsed_s: int | None = None
     notice: str | None = None
     project: str | None = None
+    completed: int = 0
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,7 @@ class Tasks:
         self.now = 0
         self.notices = 0
         self.front: _Turn | None = None
+        self.batch = Batch()
 
     def update(self, now: int, event: Event = Event("tick")) -> Task:
         if now < self.now:
@@ -157,13 +161,15 @@ class Tasks:
             lost = event.kind == "lost"
             result = self._apply(now, event)
 
-        active = waiting = 0
+        active = set()
+        waiting = 0
         best = None
         front = None
         for turn in self.turns.values():
             if not turn.admitted:
                 continue
-            active += turn.state in ("running", "waiting")
+            if turn.state in ("running", "waiting"):
+                active.add(turn.number)
             waiting += turn.state == "waiting"
             # 结果只在首次产生或连续占据前台时可见，抢占后不补播。
             if turn.state in HOLD_MS and turn is not result:
@@ -176,13 +182,15 @@ class Tasks:
         if self.front is not None and self.front is not front:
             self.front.notice = None
         self.front = front
+        completed = self.batch.sync(active, result, clear=front is None)
         if front is None:
-            return Task("idle" if self.can_rest else "unknown")
+            return Task("idle" if self.can_rest else "unknown", completed=completed)
         if front is result and front.state in HOLD_MS:
             self.notices += 1
             front.notice = f"N{self.notices}"
         row = front.row(now)
-        return Task(row.state, row.id, active, waiting, row.elapsed_s, front.notice, row.project)
+        return Task(row.state, row.id, len(active), waiting, row.elapsed_s, front.notice,
+                    row.project, completed)
 
     def rows(self):
         """仅公开当前仍需展示的任务，不暴露会话或请求键。"""
@@ -191,9 +199,13 @@ class Tasks:
                    or (t.state == "failed" and not t.seen)]
         return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now))]
 
+    def completed_rows(self):
+        results = (t for t in self.turns.values() if t.number in self.batch.finished)
+        return [t.row(self.now) for t in sorted(results, key=lambda t: (t.end, t.number), reverse=True)]
+
     def recent_completion(self):
         """仅供 Mac 对照，按实际完成时间选取，本身不参与主显示或提醒。"""
-        results = (t for t in self.turns.values() if t.state == "completed"
+        results = (t for t in self.turns.values() if t.number in self.batch.finished
                    and self.now - t.end < HOLD_MS["completed"])
         latest = max(results, key=lambda t: (t.end, t.number), default=None)
         return latest.row(self.now) if latest and latest is not self.front else None

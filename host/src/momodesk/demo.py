@@ -83,5 +83,5 @@ def describe(device, ms):
     elapsed = "—" if task["elapsed_s"] is None else f"{task['elapsed_s']}s"
     return (f"{ms:>6} ms  seq={frame['seq']:<2} {frame['pet']:<4} {name}  "
             f"{device.state:<9} {task['id'] or '—':<3} 活跃={task['active']} "
-            f"等待={task['waiting']} 用时={elapsed} 提醒={task['notice'] or '—'} "
+            f"等待={task['waiting']} 完成={task['completed']} 用时={elapsed} 提醒={task['notice'] or '—'} "
             f"累计播放={device.plays}")

@@ -140,7 +140,13 @@ def test_integrated_verify_loop(monkeypatch, tmp_path, capsys):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", ".")
-    client = Client(startedAt=int(time.time()), completedAt=int(time.time()))
+    class InstantResult(Client):
+        def call(self, method, params):
+            # 模拟收到请求后才结束，避免在套接字启动前就生成上一秒的终态。
+            self.row["completedAt"] = int(time.time())
+            return super().call(method, params)
+
+    client = InstantResult(startedAt=int(time.time()))
     monkeypatch.setattr(server, "connect", lambda: nullcontext(client))
     monkeypatch.setattr(server, "Metadata", lambda conn: conn)
 

@@ -44,7 +44,7 @@ def test_identity_order_and_silence():
 def test_frozen_terminal_and_exact_expiry(state, duration):
     tasks = Tasks()
     tasks.update(0, Event("start", "a"))
-    result = Task(state, "T1", 0, 0, 1, "N1")
+    result = Task(state, "T1", 0, 0, 1, "N1", completed=int(state == "completed"))
     assert tasks.update(1500, Event(state, "a")) == result
     for kind in (state, "start", "wait", "tool_error", "Stop"):
         assert tasks.update(1501, Event(kind, "a", "r")) == result
@@ -59,7 +59,7 @@ def test_simultaneous_results_and_hidden_notice():
         tasks.update(0, Event("start", name))
     assert tasks.update(10, Event("completed", "a")).state == "running"
     assert tasks.notices == 0
-    assert tasks.update(10, Event("completed", "b")) == Task("completed", "T2", 0, 0, 0, "N1")
+    assert tasks.update(10, Event("completed", "b")) == Task("completed", "T2", 0, 0, 0, "N1", completed=2)
     assert tasks.update(20, Event("stopped", "c")).notice == "N2"
     tasks.update(21, Event("start", "d"))
     assert tasks.update(22, Event("failed", "d")).state == "failed"
@@ -90,7 +90,7 @@ def test_verified_completion_keeps_original_deadline_then_rests():
     send(100, "start")
     assert send(2_100, "Stop").state == "unknown"
     completed = send(3_300, "completed", age_ms=1_200)
-    assert completed == Task("completed", "T1", 0, 0, 2, "N1")
+    assert completed == Task("completed", "T1", 0, 0, 2, "N1", completed=1)
     assert tasks.next_expiry() == 122_100
     assert send(10_100, "completed") == completed
     assert send(60_000, "idle") == completed
