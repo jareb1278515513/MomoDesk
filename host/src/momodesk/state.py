@@ -117,7 +117,7 @@ class _Turn:
             self.events.add(event.event_id)
         return True
 
-    def rank(self, now: int) -> tuple[int, int, int] | None:
+    def rank(self, now: int, hold=HOLD_MS) -> tuple[int, int, int] | None:
         if not self.admitted:
             return None
         match self.state:
@@ -127,7 +127,7 @@ class _Turn:
                 return 1, self.end, self.number
             case "running":
                 return 2, self.start if self.start is not None else now, self.number
-            case "completed" | "stopped" if now - self.end < HOLD_MS[self.state]:
+            case "completed" | "stopped" if now - self.end < hold[self.state]:
                 return 3, -self.end, self.number
             case "unknown" if self.hide_at is None or now < self.hide_at:
                 return 4, 0, self.number
@@ -140,6 +140,7 @@ class Tasks:
     def __init__(self, source: str = "demo", *, known_idle: bool = False,
                  recover: bool = False, verify: bool = False):
         self.source = source
+        self.hold = HOLD_MS.copy()
         self.recover = recover
         self.verify = verify and source == "hooks"
         self.conversations = {}
@@ -175,7 +176,7 @@ class Tasks:
             if turn.state in HOLD_MS and turn is not result:
                 if turn is not self.front or lost or (result and result.state == "unknown"):
                     continue
-            rank = turn.rank(now)
+            rank = turn.rank(now, self.hold)
             if rank is not None and (best is None or rank < best):
                 best, front = rank, turn
 
@@ -195,9 +196,9 @@ class Tasks:
     def rows(self):
         """仅公开当前仍需展示的任务，不暴露会话或请求键。"""
         visible = [t for t in self.turns.values() if t is self.front
-                   or (t.rank(self.now) is not None and t.state not in HOLD_MS and t.end is None)
+                   or (t.rank(self.now, self.hold) is not None and t.state not in HOLD_MS and t.end is None)
                    or (t.state == "failed" and not t.seen)]
-        return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now))]
+        return [t.row(self.now) for t in sorted(visible, key=lambda t: t.rank(self.now, self.hold))]
 
     def completed_rows(self):
         results = (t for t in self.turns.values() if t.number in self.batch.finished)
@@ -206,7 +207,7 @@ class Tasks:
     def recent_completion(self):
         """仅供 Mac 对照，按实际完成时间选取，本身不参与主显示或提醒。"""
         results = (t for t in self.turns.values() if t.number in self.batch.finished
-                   and self.now - t.end < HOLD_MS["completed"])
+                   and self.now - t.end < self.hold["completed"])
         latest = max(results, key=lambda t: (t.end, t.number), default=None)
         return latest.row(self.now) if latest and latest is not self.front else None
 
@@ -215,7 +216,7 @@ class Tasks:
         for (source, session, key), turn in self.turns.items():
             if f"T{turn.number}" != number:
                 continue
-            if turn.rank(self.now) is None or turn.state in HOLD_MS:
+            if turn.rank(self.now, self.hold) is None or turn.state in HOLD_MS:
                 return None
             turn.retire(self.now)
             return Event("dismiss", key, session=session, source=source)
@@ -372,5 +373,5 @@ class Tasks:
     def next_expiry(self) -> int | None:
         """前台结果的下一次切换时刻，避免心跳推迟结果消失。"""
         if self.front and self.front.state in HOLD_MS:
-            return self.front.end + HOLD_MS[self.front.state]
+            return self.front.end + self.hold[self.front.state]
         return None

@@ -49,7 +49,8 @@ def exec_events(lines):
 
 class Pages:
     """只决定本帧画面，不参与任务排序、批次和灯光通知。"""
-    def __init__(self, preference):
+    def __init__(self, preference, interval=10):
+        self.interval = interval
         self.preference = preference
         self.current = "codex"
         self.deadline = None
@@ -70,11 +71,11 @@ class Pages:
             available.add("unread")
         if self.deadline is None:
             self.current = "codex"
-            self.deadline = now + 10
+            self.deadline = now + self.interval
         elif now >= self.deadline or self.current not in available:
             index = PAGES.index(self.current)
             self.current = next(p for p in PAGES[index+1:] + PAGES if p in available)
-            self.deadline = now + 10
+            self.deadline = now + self.interval
         return self.current
 
 

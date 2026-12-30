@@ -78,6 +78,16 @@ def main(argv=None) -> int:
     doctor.add_argument("--codex", action="store_true", help="只读检查现有 App Server")
     badges = commands.add_parser("badges", help="只读检查三个应用的 Dock 角标，不连接设备")
     badges.add_argument("--seconds", type=int, default=0, help="持续核对时间，每 10 秒一次")
+    from .preferences import HOLDS, INTERVALS, MODES
+    settings = commands.add_parser("settings", help="查看或修改菜单栏偏好，下次启动生效")
+    settings.add_argument("--page", choices=MODES)
+    settings.add_argument("--pet", choices=PETS)
+    settings.add_argument("--brightness", type=int)
+    settings.add_argument("--hold", type=int, choices=HOLDS)
+    settings.add_argument("--interval", type=int, choices=INTERVALS)
+    settings.add_argument("--port", help="指定已确认的端口，none 解除配对")
+    for option in ("light", "verify", "badges"):
+        settings.add_argument("--" + option, action=argparse.BooleanOptionalAction)
     commands.add_parser("scenario", help="向标准输出生成合成事件 JSONL")
     demo = commands.add_parser("demo", help="快速回放至虚拟设备")
     demo.add_argument("--transport", choices=("memory", "pty"), default="memory")
@@ -117,6 +127,27 @@ def main(argv=None) -> int:
         live.add_argument("--recover", action="store_true",
                           help="搭配 --verify，允许模型请求携带本机会话 ID 以接续正在执行的主轮次")
     args = parser.parse_args(argv)
+    if args.command == "settings":
+        from dataclasses import replace
+        from . import preferences
+        from .usb import candidates
+        try:
+            value = preferences.load()
+            changes = {k: v for k, v in vars(args).items()
+                       if k not in ("port", "command") and v is not None}
+            if args.port:
+                value = value.choose("" if args.port == "none" else args.port, candidates())
+            if changes or args.port:
+                value = replace(value, **changes)
+                preferences.save(value)
+            print(f"{MODES[value.page]} · {value.pet} · 亮度 {value.brightness}% · "
+                  f"灯光 {'开' if value.light else '关'} · 完成 {value.hold} 秒 · "
+                  f"轮播 {value.interval} 秒 · {'已配对' if value.port else '未配对'} · "
+                  f"核验接续 {'开' if value.verify else '关'} · 角标 {'开' if value.badges else '关'}")
+            return 0
+        except (OSError, ValueError):
+            print("无法保存，请检查设备、偏好目录、亮度和角标开关", file=sys.stderr)
+            return 1
     if args.command == "badges":
         from .dock import watch
         if args.seconds < 0:
