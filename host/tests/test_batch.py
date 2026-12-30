@@ -120,3 +120,27 @@ def test_optional_wire_count_is_strict(samples, value):
     sample["task"]["completed"] = value
     with pytest.raises(InvalidFrame):
         encode(sample)
+
+
+def test_mac_history_after_two_minutes_and_small_terminal(monkeypatch, capsys):
+    from momodesk.dashboard import Dashboard
+    import os
+
+    panel, tasks = Dashboard(), Tasks()
+    panel.tty = True
+    for name in "abcdef":
+        tasks.update(0, Event("start", name, project="Work"))
+    tasks.update(10, Event("wait", "b", "approval"))
+    for index, key in enumerate("acde"):
+        tasks.update(20+index, Event("completed", key))
+    task = tasks.update(180000)
+    monkeypatch.setattr("shutil.get_terminal_size", lambda: os.terminal_size((80, 24)))
+    panel.update(tasks, task, "仅 Mac")
+    out = capsys.readouterr().out
+    assert "运行 1" in out and "等待 1" in out and "完成 4" in out
+    assert "本批已完成" in out and "最近完成" not in out
+    assert out.index("› T2") < out.index("本批已完成") < out.index("T5") < out.index("T1")
+    monkeypatch.setattr("shutil.get_terminal_size", lambda: os.terminal_size((80, 9)))
+    panel.update(tasks, task, "仅 Mac")
+    out = capsys.readouterr().out
+    assert "› T2" in out and "等待确认" in out and "完成 4" in out and "本批已完成" not in out

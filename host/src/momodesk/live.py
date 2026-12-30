@@ -119,10 +119,11 @@ def run(args):
             task = apply(tasks, ms, event)
             if trace:
                 trace.record(tasks, event, task)
-            if last is None or (task.state, task.id, task.active, task.waiting) != (
-                last.state, last.id, last.active, last.waiting
+            if last is None or (task.state, task.id, task.active, task.waiting, task.completed) != (
+                last.state, last.id, last.active, last.waiting, last.completed
             ):
-                message = f"{task.state} {task.id or '—'} 活跃={task.active} 等待={task.waiting}"
+                message = (f"{task.state} {task.id or '—'} 活跃={task.active} "
+                           f"等待={task.waiting} 完成={task.completed}")
                 if trace:
                     log(message)
                 elif not panel:

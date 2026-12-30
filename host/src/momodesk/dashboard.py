@@ -26,7 +26,10 @@ def table(task, rows, *, color=False, limit=None):
 
     running = tint("running", f"运行 {task.active-task.waiting}")
     waiting = tint("waiting", f"等待 {task.waiting}")
-    lines = [f"MomoDesk    {running}    {waiting}", "─" * 68]
+    completed = f"完成 {task.completed}"
+    if color:
+        completed = f"\033[38;5;81m{completed}\033[0m"
+    lines = [f"MomoDesk    {running}    {waiting}    {completed}", "─" * 70]
     if not rows:
         return "\n".join([*lines, LABELS[task.state]])
     lines.append("  编号    对话   项目          状态      用时      距上次活动  详情")
@@ -39,6 +42,26 @@ def table(task, rows, *, color=False, limit=None):
     if limit is not None and len(rows)>limit:
         lines.append(f"还有 {len(rows)-limit} 项，拉高终端窗口可查看更多")
     return "\n".join(lines)
+
+
+def history(tasks, task, available=None):
+    """优先给需要处理的任务留空间，历史过长时只折叠较早的结果。"""
+    if not task.completed:
+        return ""
+    rows = [r for r in tasks.completed_rows() if r.id != task.id]
+    if not rows or (available is not None and available < 2):
+        return ""
+    limit = len(rows) if available is None else max(0, available - 1)
+    recent = tasks.recent_completion() if task.active else None
+    hidden = len(rows) - limit
+    lines = ["本批已完成" + (f"（另有 {hidden} 项）" if hidden > 0 else "")]
+    for row in rows[:limit]:
+        label = "最近完成" if recent and recent.id == row.id else "       ✓"
+        line = f"{label}  {row.id}  {row.project or '-'}  用时 {duration(row.elapsed_s)}"
+        if row.conversation:
+            line += f"  对话 {row.conversation}"
+        lines.append(line)
+    return "\n" + "\n".join(lines)
 
 
 class Dashboard:
@@ -87,20 +110,15 @@ class Dashboard:
 
     def update(self, tasks, task, connection):
         rows = tasks.rows()
-        recent = tasks.recent_completion() if task.active else None
-        note = ""
-        if recent:
-            note = f"\n最近完成  {recent.id}  {recent.project or '-'}  用时 {duration(recent.elapsed_s)}"
-            if recent.conversation:
-                note += f"  对话 {recent.conversation}"
         if self.tty:
             failed = {r.id for r in rows if r.state == "failed"}
             if failed - self.alerted:
                 print("\a", end="", flush=True)
             self.alerted = failed
-            height = shutil.get_terminal_size().lines
+            height = shutil.get_terminal_size().lines - 7 - int(self.keyboard is not None)
+            note = history(tasks, task, height - len(rows))
             table_text = table(task, rows, color="NO_COLOR" not in os.environ,
-                               limit=max(1, height-7-int(bool(note))-int(self.keyboard is not None)))
+                               limit=max(1, height))
             display = f"{table_text}{note}\n\n{connection}    Ctrl+C 退出"
             if self.keyboard is not None:
                 display += f"\n仅移除本地记录，例 clear T2 ↵  > {self.entry or self.feedback}"
@@ -108,7 +126,8 @@ class Dashboard:
                 print("\033[H" + display.replace("\n", "\033[K\n") + "\033[J", end="", flush=True)
             self.previous = display
         else:
-            signature = (task.state, task.id, connection, note,
+            note = history(tasks, task)
+            signature = (task.state, task.id, task.completed, connection, note,
                          [(r.id, r.project, r.state, r.detail) for r in rows])
             if self.previous != signature:
                 print(table(task, rows) + note, connection, sep="\n", flush=True)
