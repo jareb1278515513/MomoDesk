@@ -25,6 +25,7 @@ class Target:
     primary: bool = False
     latest: bool = False
     matched: bool = False
+    wake_until: float = 0
 
     def fresh(self):
         self.retire = self.missing_since = None
@@ -85,7 +86,7 @@ class Verifier:
             pass  # 拥塞时降级为仅观察 Hook，不能拖慢串口心跳。
 
     def observe(self, event):
-        if event.kind not in ("stopped", "dismiss", "Stop", "attempt", "question", "question_end", "permission"):
+        if event.kind not in ("wake", "stopped", "dismiss", "Stop", "attempt", "question", "question_end", "permission"):
             return
         try:
             self.input.put_nowait(event)
@@ -94,6 +95,12 @@ class Verifier:
 
     def _track(self, item):
         event = item.start if isinstance(item, Target) else item
+        if event.kind == "wake":
+            for target in self.targets.values():
+                target.due = 0
+                target.wake_until = time.monotonic() + CHECK_GRACE_S
+                target.missing_since = None
+            return
         tag = event.session, event.turn
         if isinstance(item, Target):
             if tag in self.targets:
@@ -152,11 +159,13 @@ class Verifier:
             target.missing_since = None
             target.degraded = False
         if reason == "active":
+            target.wake_until = 0
             for kind, flags in (("wait", value-target.flags), ("resolve", target.flags-value)):
                 for flag in sorted(flags):
                     self.output.put((replace(start, kind=kind, request=flag), None))
             target.flags = value
-        elif target.flags:
+        elif target.flags and time.monotonic() >= target.wake_until:
+            # 刚唤醒时服务可能晚于串口恢复。只延缓证据缺失，不延缓明确解除或终态。
             self.output.put((replace(start, kind="check_degraded"), None))
             target.flags.clear()
 

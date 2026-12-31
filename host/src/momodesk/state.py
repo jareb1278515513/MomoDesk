@@ -193,6 +193,12 @@ class Tasks:
         return Task(row.state, row.id, len(active), waiting, row.elapsed_s, front.notice,
                     row.project, completed)
 
+    def invalidate_unverified_work(self):
+        """休眠后未启用核验时，不把旧运行记录当成仍在工作。问答须有解除证据。"""
+        for turn in self.turns.values():
+            if turn.state == "running" and not turn.pending:
+                turn.state, turn.hide_at = "unknown", self.now
+
     def rows(self):
         """仅公开当前仍需展示的任务，不暴露会话或请求键。"""
         visible = [t for t in self.turns.values() if t is self.front

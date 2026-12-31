@@ -1,6 +1,6 @@
 """菜单栏后台循环。主线程只提交白名单操作并读取已脱敏的视图。"""
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from queue import Empty, SimpleQueue
 import select
 from threading import Event as Signal, Thread
@@ -44,7 +44,10 @@ class Board:
 
     def close(self):
         if self.link:
-            self.link.close()
+            try:
+                self.link.close()
+            except OSError:
+                pass  # 拔线时系统可能已经回收了句柄。
         self.link = self.ack = None
         self.scan_at = 0
 
@@ -90,7 +93,7 @@ class Board:
 
 
 class Observer:
-    """每次唤醒重新确认轮次和核验请求。"""
+    """端口和电源变化不销毁 Hook 入口，保留待回答的关联号。"""
     def __init__(self, prefs, stack):
         self.tasks = Tasks(source="hooks", verify=prefs.verify, recover=prefs.verify)
         self.socket = stack.enter_context(inbox.listen(verify=prefs.verify, recover=prefs.verify))
@@ -100,6 +103,12 @@ class Observer:
         self.monitor = Monitor(badges=prefs.badges)
         self.monitor.start(stop)
         self.started = time.monotonic()
+
+    def wake(self):
+        if self.verifier:
+            self.verifier.observe(Event("wake"))
+        else:
+            self.tasks.invalidate_unverified_work()
 
     def register(self, event, key):
         if not self.tasks.closed(event):
@@ -155,8 +164,13 @@ class Runtime:
             while not self.stop.is_set():
                 now = time.monotonic()
                 current = time.time()-now
-                reset = abs(current-offset) > 5
+                # Mac 的单调时钟可能不包含睡眠。把跳过的时间计入完成提示有效期。
+                gap = current-offset
                 offset = current
+                if observer and gap > .5:
+                    observer.started -= gap
+                waking = abs(gap) > 5 and not sleeping
+                reset = False
                 dismiss = []
                 while True:
                     try:
@@ -172,16 +186,22 @@ class Runtime:
                         board.close()
                     elif action in ("sleep", "wake"):
                         sleeping = action == "sleep"
-                        reset = True
+                        waking = not sleeping
+                        board.close()
                 if reset:
                     generation.close()
                     board.close()
                     observer = pages = None
                     dismiss.clear()
-                    self.view = View(connection="休眠中" if sleeping else "正在恢复")
                 if sleeping:
+                    if self.view.connection != "休眠中":
+                        self.view = replace(self.view, connection="休眠中", age=None, light=None, updated=0)
                     self.stop.wait(.1)
                     continue
+                if waking:
+                    board.close()
+                    if observer:
+                        observer.wake()
                 prefs = self.prefs
                 try:
                     if not observer:
@@ -192,7 +212,12 @@ class Runtime:
                     page = pages.select(now, task, reading)
                     frame = snapshot(task, prefs.pet, prefs.brightness, page=page, reading=reading)
                     frame["light"] = prefs.light
-                    status = board.send(prefs, frame, now)
+                    try:
+                        status = board.send(prefs, frame, now)
+                    except OSError:
+                        # 串口异常不能销毁独立的问答或核验记录。
+                        board.close()
+                        status = "串口断开，正在重试"
                     trace = board.trace
                     rows = observer.tasks.rows()
                     rows.extend(r for r in observer.tasks.completed_rows() if r.id != task.id)

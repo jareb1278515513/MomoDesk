@@ -132,10 +132,113 @@ def test_runtime_shutdown_wake_and_busy_socket(isolated):
         wait_for(lambda: app.view.page == "performance")
         assert app.view.task.id == "T1" and app.view.task.active == 1
         app.commands.put(("sleep", None))
-        wait_for(lambda: app.view.connection == "休眠中" and not isolated.exists())
+        wait_for(lambda: app.view.connection == "休眠中" and isolated.is_socket())
         app.commands.put(("wake", None))
-        wait_for(lambda: isolated.is_socket() and app.view.page == "performance")
+        wait_for(lambda: app.view.connection == "请选择设备" and app.view.page == "performance")
         assert app.view.task.state == "unknown" and app.view.task.id is None
     finally:
         app.close()
     assert not isolated.exists() and not app.worker.is_alive()
+
+
+def test_unanswered_card_survives_wake_usb_and_model_requests(isolated):
+    import json
+
+    def send(kind):
+        body = dict(hook_event_name=kind, session_id="conversation", turn_id="turn",
+                    tool_name="request_user_input_async", tool_use_id="card")
+        hook.forward(json.dumps(body), isolated)
+
+    app = runtime.Runtime(Preferences(page="performance"))
+    app.start()
+    try:
+        wait_for(isolated.is_socket)
+        send("UserPromptSubmit")
+        send("PreToolUse")
+        send("PostToolUse")
+        wait_for(lambda: app.view.task.waiting == 1)
+        original = app.view.task.id
+        app.commands.put(("sleep", None))
+        wait_for(lambda: app.view.connection == "休眠中")
+        assert isolated.is_socket()
+        send("PreModelRequest")
+        app.commands.put(("wake", None))
+        wait_for(lambda: app.view.connection == "请选择设备")
+        before = app.view.updated
+        app.commands.put(("reconnect", None))
+        send("PreModelRequest")
+        wait_for(lambda: app.view.updated > before)
+        assert app.view.task.id == original and app.view.task.waiting == 1
+        assert app.view.page == "codex"
+        app.commands.put(("sleep", None))
+        wait_for(lambda: app.view.connection == "休眠中")
+        send("UserPromptSubmit")
+        app.commands.put(("wake", None))
+        wait_for(lambda: app.view.page == "performance")
+        assert app.view.task.id == original and app.view.task.state == "running"
+        assert app.view.task.waiting == 0
+    finally:
+        app.close()
+    assert not isolated.exists()
+
+
+def test_wake_rechecks_approval_without_dropping_independent_question(monkeypatch):
+    from queue import Queue
+    from momodesk.verify import Verifier, Target
+    from momodesk.state import Tasks
+
+    now = 10
+    monkeypatch.setattr("momodesk.verify.time", SimpleNamespace(monotonic=lambda: now, time=time.time))
+    worker = Verifier.__new__(Verifier)
+    worker.targets, worker.input, worker.output = {}, Queue(), Queue()
+    start = Event("start", "task", source="hooks")
+    target = Target(start, "fake", due=60)
+    worker._track(target)
+    tasks = Tasks("hooks", verify=True)
+    tasks.update(0, start)
+
+    def check(reason, flags=None):
+        worker._update(target, reason, flags)
+        while event := worker.poll():
+            tasks.update(now*1000, event)
+        return tasks.update(now*1000)
+
+    assert check("active", {"waitingOnApproval"}).waiting == 1
+    worker.observe(Event("wake"))
+    worker._track(worker.input.get_nowait())
+    assert target.due == 0
+    now = 11
+    assert check("unavailable").waiting == 1
+    now = 15
+    assert check("active", set()).state == "running"
+    assert check("active", {"waitingOnApproval"}).waiting == 1
+    tasks.update(15001, replace(start, kind="question", request="card"))
+    worker._track(Event("wake"))
+    now = 46
+    assert check("pending").waiting == 1
+    assert tasks.rows()[0].detail == "回答"
+    assert check("completed", time.time()).waiting == 0
+
+
+def test_transport_error_never_restarts_questions(isolated, monkeypatch):
+    failures = []
+
+    def send(self, prefs, frame, now):
+        if frame["task"]["waiting"] and not failures:
+            failures.append(now)
+            raise OSError
+        return "就绪"
+
+    monkeypatch.setattr(runtime.Board, "send", send)
+    app = runtime.Runtime(Preferences(page="performance"))
+    app.start()
+    try:
+        wait_for(isolated.is_socket)
+        hook.forward(b'{"hook_event_name":"UserPromptSubmit","session_id":"s","turn_id":"t"}', isolated)
+        hook.forward(b'{"hook_event_name":"PreToolUse","session_id":"s","turn_id":"t",'
+                     b'"tool_name":"request_user_input","tool_use_id":"q"}', isolated)
+        wait_for(lambda: failures and app.view.updated > failures[0])
+        assert app.view.task.waiting == 1 and app.view.connection == "就绪"
+        assert app.view.page == "codex"
+    finally:
+        app.close()
