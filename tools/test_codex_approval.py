@@ -153,13 +153,10 @@ def exercise(pipe, link):
     print("测试轮次取消后等待已清除，助手 unknown，提醒 0 次")
 
 
-def check(exe, port):
-    link = Usb(port) if port else None
-    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as model:
-        home = Path(tmp) / ".codex"
-        model.called = False
-        home.mkdir()
-        (home / "config.toml").write_text(f"""
+def local_model(home, model):
+    model.called = False
+    home.mkdir()
+    (home / "config.toml").write_text(f"""
 model = "gpt-5"
 model_provider = "fixture"
 [model_providers.fixture]
@@ -169,7 +166,14 @@ wire_api = "responses"
 request_max_retries = 0
 stream_max_retries = 0
 """)
-        Thread(target=model.serve_forever, daemon=True).start()
+    Thread(target=model.serve_forever, daemon=True).start()
+
+
+def check(exe, port):
+    link = Usb(port) if port else None
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as model:
+        home = Path(tmp) / ".codex"
+        local_model(home, model)
         try:
             with subprocess.Popen(
                 [exe, "app-server", "--listen", "stdio://"], cwd=tmp, stdin=subprocess.PIPE,
