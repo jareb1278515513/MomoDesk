@@ -10,6 +10,7 @@ REPORT = re.compile(
     rb"MOMO seq=(\d{1,10}) state=([0-8]) pet=([01]) page=([012]) bl=(\d{1,3}) "
     rb"plays=(\d{1,10}) fps10=(\d{1,6}) psram=(\d{1,10}) missing=([01])"
 )
+LIGHT_REPORT = re.compile(rb"MOMO light seq=(\d{1,10}) enabled=([01]) on=([01])")
 PERF_REPORT = re.compile(
     rb"MOMO perf seq=(\d{1,10}) cpu=(-?\d{1,3}) ram=(-?\d{1,3}) battery=(-?\d{1,3}) "
     rb"power=([0-3]) used=(\d{1,8}) total=(\d{1,8}) samples=(\d{1,2})"
@@ -36,6 +37,8 @@ class Trace:
         self.events = Counter()
         self.buffer = bytearray()
         self.session = None
+        self.light_matches = self.boots = 0
+        self.last_light = None
         self.frames = deque(maxlen=32)
         self.matches = self.mismatches = 0
         self.task_matches = self.perf_matches = 0
@@ -64,6 +67,7 @@ class Trace:
         if self.session is not link.session:
             self.session = link.session
             self.frames.clear()
+            self.last_light = None
             self.buffer.clear()
             self.last_report = None
             self.last_page = None
@@ -82,16 +86,29 @@ class Trace:
                 perf = (*levels, (None, "charging", "ac", "battery").index(m.get("power")),
                         m.get("ram_used_mib", 0), m.get("ram_total_mib", 0), len(m.get("cpu_history", [])))
             self.frames.append((self.session.seq, task["state"], int(value["pet"] == "neon"),
-                                page, value["brightness"], perf, counts))
+                                page, value["brightness"], value.get("light", True), perf, counts))
         try:
             self.buffer.extend(link.port.read(512))
         except OSError:
             link.close()
-            log("板端回传断开")
+            if not self.quiet:
+                log("板端回传断开")
             return
         while b"\n" in self.buffer:
             line, _, self.buffer = self.buffer.partition(b"\n")
             line = line.removesuffix(b"\r")
+            if line.startswith(b"ESP-ROM:esp32s3"):
+                self.boots += 1
+            light = LIGHT_REPORT.fullmatch(line)
+            if light:
+                seq, enabled, on = map(int, light.groups())
+                expected = next((row for row in self.frames if row[0] == seq), None)
+                if expected:
+                    ok = expected[-3] == bool(enabled) and (enabled or not on)
+                    self.light_matches += int(ok)
+                    self.mismatches += int(not ok)
+                    self.last_light = (seq, enabled, on)
+                continue
             perf = PERF_REPORT.fullmatch(line)
             if perf:
                 seq, *fields = map(int, perf.groups())
@@ -127,7 +144,7 @@ class Trace:
             expected = next((row for row in self.frames if row[0] == seq), None)
             if not expected:
                 continue
-            ok = expected[:-2] == (seq, STATES[state], pet, page, level) and not missing
+            ok = expected[:5] == (seq, STATES[state], pet, page, level) and not missing
             self.matches += int(ok)
             self.mismatches += int(not ok)
             signature = (state, pet, plays, ok)
