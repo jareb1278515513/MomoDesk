@@ -83,14 +83,16 @@ uv run --project host momodesk menu
 <details>
 <summary>构建可双击启动的 MomoDesk.app</summary>
 
-先退出正在运行的助手，再执行以下命令。
+先退出正在运行的助手。在 macOS 上执行以下命令，构建应用和拖放安装镜像。
 
 ```bash
 bash tools/build_app.sh
-bash tools/package_app.sh
+uv run --project host --locked --group build python tools/package_dmg.py
 ```
 
-构建结果位于 `host/dist/MomoDesk.app`，第二条命令在仓库根目录生成 ZIP。解压后将应用拖到「应用程序」目录。当前采用本地临时签名，未做 Apple 公证。
+构建结果位于 `host/dist/MomoDesk.app`，DMG 保存在仓库根目录。双击 DMG，把左侧的 MomoDesk 拖到右侧的「应用程序」，复制完成后弹出镜像，再从「应用程序」打开。
+
+如需 ZIP，可另运行 `bash tools/package_app.sh`。两种格式使用同一份本地临时签名应用，未做 Apple 公证。
 
 应用会记住设备配对、显示模式、形象、亮度和提醒时长。登录时打开需自行开启。卸载前关闭该选项，退出应用，再移到废纸篓。需要重置偏好时，在退出后移走 `~/Library/Application Support/MomoDesk/preferences.json`。Codex Hooks 需单独撤销。
 
