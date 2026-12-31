@@ -6,6 +6,7 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "psutil==7.2.2",
     "pyobjc-framework-applicationservices>=13.1 ; sys_platform == 'darwin'",
+    "pyobjc-framework-servicemanagement>=13.1 ; sys_platform == 'darwin'",
     "pyserial==3.5",
     "websockets==15.0.1",
 ]
@@ -14,6 +15,9 @@ dependencies = [
 momodesk = "momodesk.cli:main"
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.22.3 ; sys_platform == 'darwin'",
+]
 dev = ["pytest>=8.4,<10"]
 
 [build-system]

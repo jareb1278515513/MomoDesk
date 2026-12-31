@@ -88,6 +88,7 @@ def main(argv=None) -> int:
     settings.add_argument("--port", help="指定已确认的端口，none 解除配对")
     for option in ("light", "verify", "badges"):
         settings.add_argument("--" + option, action=argparse.BooleanOptionalAction)
+    commands.add_parser("menu", help="启动 macOS 菜单栏助手")
     commands.add_parser("scenario", help="向标准输出生成合成事件 JSONL")
     demo = commands.add_parser("demo", help="快速回放至虚拟设备")
     demo.add_argument("--transport", choices=("memory", "pty"), default="memory")
@@ -127,6 +128,11 @@ def main(argv=None) -> int:
         live.add_argument("--recover", action="store_true",
                           help="搭配 --verify，允许模型请求携带本机会话 ID 以接续正在执行的主轮次")
     args = parser.parse_args(argv)
+    if args.command == "menu":
+        if sys.platform != "darwin":
+            parser.error("菜单栏助手仅在 macOS 可用")
+        from .menu import run
+        return run()
     if args.command == "settings":
         from dataclasses import replace
         from . import preferences

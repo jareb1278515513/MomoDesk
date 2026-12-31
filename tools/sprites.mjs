@@ -6,7 +6,7 @@ import {gzipSync} from 'node:zlib';
 const html = fs.readFileSync('MOMO.html','utf8');
 const scripts = [...html.matchAll(/<script>([^]*?)<\/script>/g)];
 const api = vm.runInNewContext(scripts.slice(0,2).map(m=>m[1]).join('\n')+
-  ';({scene,neon})', {}, {timeout:1000});
+  ';({scene,neon,face})', {}, {timeout:1000});
 const accents = ['#54f6a2','#54f6a2','#ffcf52','#ff686d','#8cb6ff','#b5b8cd','#ffa45a','#b5b8cd'];
 const colors = [null];
 function canvas(w,h) {
@@ -29,6 +29,15 @@ function canvas(w,h) {
         if(j>=0 && j<h) pixels.fill(idx,j*w+Math.max(0,left),j*w+Math.min(w,right));
     }
   };
+}
+
+if (process.argv.includes('--menu-icons')) {
+  const ctx=canvas(40,32);
+  ctx.translate(2,2);
+  api.face(ctx,0,0);
+  const {icons}=await import('./menu_icons.mjs');
+  icons(ctx.pixels,colors);
+  process.exit(0);
 }
 
 const frames = [], index = [], offsets = [];
