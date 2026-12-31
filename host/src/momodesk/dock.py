@@ -80,7 +80,9 @@ def probe():
 
 def scan():
     try:
-        raw = subprocess.run([sys.executable, "-I", "-m", "momodesk.dock"],
+        # 打包后的可执行文件是菜单栏入口，不能将它当作 python -m 调用。
+        args = ["--dock-probe"] if getattr(sys, "frozen", False) else ["-I", "-m", "momodesk.dock"]
+        raw = subprocess.run([sys.executable, *args],
                              capture_output=True, timeout=7, check=True).stdout
         values = json.loads(raw)
         if not isinstance(values, dict):

@@ -128,3 +128,14 @@ def test_trend_and_ram_consistency(monkeypatch):
     assert "12.0/16 GiB" in reading.summary()
     now += 4
     assert "cpu_history" not in m.read().metrics and "ram_total_mib" not in m.read().metrics
+
+
+def test_frozen_badges_do_not_start_another_menu(monkeypatch):
+    args = []
+    def fake_run(cmd, **kwargs):
+        args.append(cmd)
+        return SimpleNamespace(stdout=b'{"mail": 1}')
+    monkeypatch.setattr(dock, "sys", SimpleNamespace(frozen=True, executable="MomoDesk"))
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert dock.scan()["mail"] == 1
+    assert args == [["MomoDesk", "--dock-probe"]]

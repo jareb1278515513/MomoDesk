@@ -161,6 +161,16 @@ class MenuDelegate(NSObject):
         self.runtime.close()
 
     def refresh_(self, timer):
+        if timer and getattr(self, "diagnose", None) and self.diagnose(self.runtime, self.lifecycle):
+            self.release_ui()
+            self.runtime.close()
+            app = kit.NSApplication.sharedApplication()
+            app.stop_(self)
+            # 定时器不产生 NSEvent。唤醒空闲的 AppKit 循环，使限时诊断按时退出。
+            event = kit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                kit.NSEventTypeApplicationDefined, (0, 0), 0, 0, 0, None, 0, 0, 0)
+            app.postEvent_atStart_(event, True)
+            return
         view = self.runtime.view
         if view.updated and time.monotonic()-view.updated > 10:
             view = replace(view, connection="观察器无响应，请重新启动")
@@ -326,13 +336,14 @@ class MenuDelegate(NSObject):
             self.error = "设置失败，请检查设备或系统登录项"
 
 
-def run():
+def run(diagnose=None):
     app = kit.NSApplication.sharedApplication()
     app.setActivationPolicy_(kit.NSApplicationActivationPolicyAccessory)
     delegate = MenuDelegate.alloc().init()
     app.setDelegate_(delegate)
     runtime = Runtime(preferences.load())
     delegate.setup(runtime)
+    delegate.diagnose = diagnose
     runtime.start()
     app.run()
     return 0
