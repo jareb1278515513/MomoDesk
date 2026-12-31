@@ -13,12 +13,13 @@ arch="$(lipo -archs "$bundle/Contents/MacOS/MomoDesk")"
   exit 1
 }
 name="MomoDesk-$version-macOS-$arch.zip"
-if [[ -e "$name" || -L "$name" ]]; then
-  echo "已保留现有 ${name}，请先移走旧包再生成。" >&2
+target="release/$name"
+if [[ -e "$target" || -L "$target" ]]; then
+  echo "已保留现有 ${target}，请先移走旧包再生成。" >&2
   exit 1
 fi
 codesign --verify --strict --deep "$bundle"
-mkdir -p .runtime
+mkdir -p .runtime release
 stage="$(mktemp -d "$PWD/.runtime/zip.XXXXXX")"
 ditto -c -k --keepParent --norsrc --noextattr --noacl "$bundle" "$stage/$name"
 ditto -x -k "$stage/$name" "$stage/unpacked"
@@ -27,5 +28,5 @@ codesign --verify --strict --deep "$copy"
 cmp "$bundle/Contents/MacOS/MomoDesk" "$copy/Contents/MacOS/MomoDesk"
 "$copy/Contents/MacOS/MomoDesk" --self-check
 # 在同一卷上创建硬链接，发布时即便遇到同名文件也不覆盖。
-ln "$stage/$name" "$name"
-shasum -a 256 "$name"
+ln "$stage/$name" "$target"
+shasum -a 256 "$target"

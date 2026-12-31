@@ -123,10 +123,11 @@ def main():
     if (info["CFBundleIdentifier"] != "io.github.jareb1278515513.MomoDesk"
             or not re.fullmatch(r"[0-9]+(\.[0-9]+)*", version) or arch not in ("arm64", "x86_64")):
         raise SystemExit("请检查应用标识、版本和架构")
-    target = ROOT / f"MomoDesk-{version}-macOS-{arch}.dmg"
+    target = ROOT / "release" / f"MomoDesk-{version}-macOS-{arch}.dmg"
     if target.exists() or target.is_symlink():
-        raise SystemExit(f"已保留现有 {target.name}，请先移走旧包再生成。")
+        raise SystemExit(f"已保留现有 {target.relative_to(ROOT)}，请先移走旧包再生成。")
     check_app(APP)
+    target.parent.mkdir(exist_ok=True)
     (ROOT/".runtime").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="dmg.", dir=ROOT/".runtime") as folder:
         stage = Path(folder)
@@ -141,7 +142,7 @@ def main():
         })
         check_image(image, stage/"mounted")
         os.link(image, target)  # 不替换同名文件。
-    print(sha256(target.read_bytes()).hexdigest(), target.name)
+    print(sha256(target.read_bytes()).hexdigest(), target.relative_to(ROOT))
 
 
 if __name__ == "__main__":
