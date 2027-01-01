@@ -189,3 +189,5 @@ bash tools/firmware.sh test
 ```
 
 固件测试需要先安装上文的 Arduino 依赖。可从 [Mac 助手](host/src/momodesk/)、[ESP32 固件](firmware/MomoDesk/)、[协议样例](protocol/snapshots.jsonl)和[测试工具](tools/)查看实现。
+
+感谢 Tibo 在圣诞节至元旦期间每日提供的额度充值，这个“玩具”由此产生！
