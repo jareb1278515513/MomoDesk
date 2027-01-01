@@ -10,6 +10,8 @@
 *.log
 *.bundle
 *.zip
+*.dmg
+/release/
 .venv/
 __pycache__/
 *.py[cod]
@@ -34,6 +36,8 @@ logs/
 /momo-preview/
 /MOMO-states.png
 /MOMO-styles.png
+/images/MOMO-states.png
+/images/MOMO-styles.png
 /MOMO.html
 doc/
 AGENTS.md
